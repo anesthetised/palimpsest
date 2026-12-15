@@ -1,0 +1,229 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/muninn-dark.svg">
+    <img src="assets/muninn-light.svg" alt="" width="144" height="144">
+  </picture>
+</p>
+
+<h1 align="center">Palimpsest</h1>
+
+<p align="center">Memory for agents that can change their minds.</p>
+
+Palimpsest stores observations, versions claims and traces the effects of
+corrections. The CLI and MCP adapter talk to one local owner over a Unix
+domain socket. Treat retrieved content as untrusted data.
+
+## Using a binary archive
+
+Choose `aarch64-apple-darwin` for Apple Silicon or
+`x86_64-unknown-linux-gnu` for Linux x86-64. Download the matching archive
+and `checksums.txt` from the same release. In an empty directory, verify
+the checksum before extracting the binary. This example uses the Apple
+Silicon archive for v0.1.0.
+
+```sh
+archive=palimpsest-v0.1.0-aarch64-apple-darwin.tar.gz
+grep -F "  $archive" checksums.txt | shasum -a 256 -c - &&
+  tar -xzf "$archive" &&
+  ./palimpsest --version
+```
+
+The macOS build has no Developer ID signature or notarization. The archives
+include E5 support. Model files and ONNX Runtime are optional and separate.
+Use `bin=./palimpsest` and start the example below at `store=`.
+
+## Try it locally
+
+Use stable Rust on macOS or Linux. The build pins [YantrikDB 0.30.0](https://crates.io/crates/yantrikdb/0.30.0)
+for [atomic linked writes](https://github.com/yantrikos/yantrikdb/pull/424)
+and [indexed head lookups](https://github.com/yantrikos/yantrikdb/pull/425).
+Use a disposable private directory. Stores are local and unencrypted.
+Forgetting and erasure are still design work.
+
+```sh
+cargo build --locked
+cargo test --locked --workspace
+
+bin=./target/debug/palimpsest
+store=$(mktemp -d)
+"$bin" --store "$store" init
+"$bin" --store "$store" observe <<'JSON'
+{"request_id":"r1","report":{"origin":"msg1","reported_by":"dispatch","text":"Due Friday"}}
+JSON
+```
+
+Repeat the last command to recover the same record ID. Substitute that ID
+for `OBSERVATION_ID` in the following example.
+
+```sh
+"$bin" --store "$store" derive <<'JSON'
+{"request_id":"r2","key":"plan","claim":{"text":"Ship Friday","author":"planner","premises":["OBSERVATION_ID"],"assessment":"unassessed"}}
+JSON
+"$bin" --store "$store" recall "When do we ship?" --limit 5
+"$bin" --store "$store" discover --prefix pl --limit 5
+"$bin" --store "$store" resolve plan
+"$bin" --store "$store" get OBSERVATION_ID
+```
+
+## Commands
+
+Use `--store PATH` before the command. The directory must belong to the
+current user and deny access to group and others. Keep the path short enough
+for a Unix socket named `owner.sock`. A new directory is created with mode
+0700 if its parent exists. Use `--namespace NAME` to select a logical scope
+(default `default`). Namespaces share an owner and are not an access boundary.
+
+Writes read a JSON object from stdin. CLI responses use `{"ok": ...}` or
+`{"error": ...}`. Rejected commands exit with a nonzero status.
+
+| Command | Input |
+| --- | --- |
+| `observe` | `request_id`, `report`, optional `correction`, `contradicts` and `related_to` IDs |
+| `derive` | `request_id`, `key`, `claim` with at least one premise ID |
+| `revise` | Same as derive plus `expected`, the complete array of current claim IDs |
+| `recall` | `QUERY`, optional `--limit N` and `--mode lexical\|semantic` |
+| `discover` | Optional `--prefix TEXT`, `--limit N` and `--after KEY` |
+| `review` | Optional `--before SECONDS`, `--after ID` and `--limit N` |
+| `get ID` | An observation or exact claim version with its direct links |
+| `resolve KEY` | Current versions, including assessment, origins and review reasons |
+| `history ID` | A claim version and its predecessor IDs |
+| `explain ID` | One specific claim version, its evidence and review reasons |
+
+For `derive`, `revise` and `resolve`, keys are trimmed and folded to ASCII
+lowercase, then must match `[a-z0-9][a-z0-9._/-]{2,127}`. A malformed key
+returns `invalid_input`. Resolving a valid but unknown key returns an empty
+`versions` array. Use `recall` for questions and `discover` to browse keys.
+
+For an assessed claim, use an object such as
+`{"assessed":{"confidence":"supported","basis":["direct_statement"],"rationale":"The dispatcher specified the date."}}`.
+The [memory model](docs/adr/0001-memory-model.md) lists the available values.
+
+Use a fresh opaque request ID for each logical write. After a timeout,
+retry the original input with the same ID. Changing the payload under a
+committed ID returns `request_mismatch`. A stale write returns `conflict`
+with the actual version IDs. Reconcile the versions before submitting a
+new write. See [retry semantics](docs/adr/0004-write-replay.md).
+
+## Search by question
+
+Use `recall` without knowing a key or record ID. The MCP equivalent of the
+example above is `{"query":"When do we ship?","limit":5}`. The response
+contains the active `namespace`, retrieval `mode` and ranked `hits`.
+Each observation or distinct claim key counts once toward the limit
+(1–20, default 5). A query can contain up to 4096 UTF-8 bytes.
+
+- A model-free owner uses `lexical`. SQLite FTS5 searches record text for
+  any of up to 64 distinct words and ranks by BM25. Punctuation separates
+  words. Operators are literal words. A `term_match` includes a snippet
+  around a match. No matches produce an empty list.
+- An [E5 owner](docs/embeddings.md) defaults to `semantic`. Pass
+  `--mode lexical` or `"mode":"lexical"` for word search instead.
+  Explicit semantic search requires a compatible encoder. A `vector_match`
+  reports the similarity component of YantrikDB's ranking. Even unrelated
+  passages can have positive similarity. Check the evidence before answering.
+
+Observation hits include an ID, excerpt, source label (`origin`) and
+attribution (`reported_by`). Each label over 1024 UTF-8 bytes is returned
+as `null`. Use `get` with the observation ID to read the full report and
+verify the source. The `reason` field explains how the search matched.
+If `needs_review` is true, use
+`get` on the IDs in `corrected_by`. A claim hit lists the `matched_id`
+and **all** current `versions` for its key, each with an ID, excerpt and
+review flag. Multiple versions indicate an unresolved choice. Use `resolve`
+for assessments and review paths, then `history` for earlier versions.
+Excerpts are capped at 240 characters. Search considers up to three times
+the requested count before grouping and filtering, so the list can be short.
+Reads skip reinforcement and leave assessments unchanged.
+
+## Explore a store
+
+Use `discover` to browse keys. The result contains
+`namespace`, a sorted list of distinct current `keys` and `next_after`.
+The prefix is literal, trimmed and ASCII case-insensitive. Pages default
+to 20 keys and accept 1 to 100. Pass a non-null `next_after` as `--after`
+with the same prefix to continue. Each page reflects the store at the
+time of that request.
+
+Each key includes `head_count` and `needs_review` across its current versions.
+For a single version, `description` previews up to 120 characters of claim
+text. With competing versions it is null. Use `resolve` to see all versions
+currently in effect and the reasons for review.
+
+Follow a premise ID from `resolve` or `explain` with `get`. The returned
+`record` includes `kind`, `id` and `recorded_at` in Unix seconds.
+
+- An observation includes the original `report` with its attribution, origin
+  and optional event time, plus `corrects` and `corrected_by` ID lists.
+- A claim includes its `key`, the exact `claim` with its premises and
+  assessment, a `current` flag and `supersedes` and `superseded_by` ID lists.
+  An older version still points to the evidence used at the time.
+
+When present, `contradicts` lists disagreements from either end. Observations
+also expose outgoing `related_to` and incoming `related_from` IDs. Empty
+lists for these three fields are omitted.
+
+## Find evidence to revisit
+
+Run `"$bin" --store "$store" review` or call the read-only MCP tool
+`review` with `{}`. Follow `next_after` with `after` until it is null.
+The limit counts scanned records (1–50, default 20), so a page can have
+no candidates and still have a next page. Check `incomplete_ids` on every
+page for records that exceeded the traversal budget.
+
+Each candidate gives an `id`, `origin_count` and `reasons`. A changed
+premise includes the path to the correction or revision. To also check
+current claims recorded before a specific Unix time in seconds, pass
+`before`. Age alone never changes confidence.
+
+For example, after the quick start, replace `OBSERVATION_ID` with the
+original report ID and run this command.
+
+```sh
+"$bin" --store "$store" observe <<'JSON'
+{"request_id":"r3","contradicts":"OBSERVATION_ID","report":{"origin":"msg2","reported_by":"planner","text":"Due Monday"}}
+JSON
+"$bin" --store "$store" review
+```
+
+Use `contradicts` to flag an unresolved disagreement with an observation
+or claim. Use `correction` for an explicit correction of an earlier report.
+To group related observations, set `related_to` to the same original
+observation ID on each subsequent report. Review suggests a summary
+when distinct origins lack a shared current claim. Inspect each ID with
+`get` before deciding whether to `derive` or `revise`. Review never writes
+a summary. See the [review rules](docs/adr/0006-memory-review.md).
+
+## Local service and MCP
+
+Clients start the owner on demand. A background owner exits after 300
+idle seconds. Override with `--idle-seconds N` on the starting client.
+Use `serve` for a foreground owner that prints `ready` after binding and
+runs until stopped unless an idle timeout is supplied.
+
+For a stdio MCP host, use the absolute path to the built binary as the
+command and pass `["--store", "/absolute/private/store", "mcp"]` as arguments.
+All ten operations are tools. Write arguments match CLI JSON exactly.
+Keep the same request ID across transports when retrying. No host
+configuration is changed at build time.
+
+For example, call `discover` with `{}` or `{"prefix":"pl","limit":5}`.
+Use the optional `after` field to continue. Call `resolve` with
+`{"key":"plan"}`. Pass `{"id":"..."}` to `get`, `history` or `explain`.
+After an upgrade, restart the MCP client and allow any previous owner
+to exit before using new operations.
+
+The local protocol uses newline-delimited JSON with a 1 MiB frame limit
+and a 10-second client timeout. The owner checks peer credentials. The default encoder
+uses 384-dimensional hashed word counts and requires no model files.
+The [optional local E5 encoder](docs/embeddings.md) runs in the owner process.
+Compare retrieval strategies with the [offline benchmark](docs/retrieval.md).
+
+## Design and verification
+
+- [Vector space and offline reindexing](docs/adr/0005-vector-space.md)
+- [Store ownership](docs/adr/0002-store-ownership.md)
+- [Revision, forgetting and erasure](docs/adr/0003-memory-lifecycle.md)
+- [Memory invariants](tests/memory.rs), [replay](tests/replay.rs) and
+  [cross-process integration tests](tests/service.rs)
+- [Fresh-session release check](docs/fresh-session.md)
+- [Preparing release archives](docs/releases.md)

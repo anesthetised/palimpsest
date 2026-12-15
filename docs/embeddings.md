@@ -1,0 +1,76 @@
+# Local embeddings
+
+The default build works offline without model assets. The optional
+`e5` feature supports the pinned CPU ONNX graph for
+[intfloat/multilingual-e5-small](https://huggingface.co/intfloat/multilingual-e5-small/tree/614241f622f53c4eeff9890bdc4f31cfecc418b3).
+It uses the model's query and passage prefixes, a 512-token limit, masked
+mean pooling and L2 normalization. This provides vectors for local use.
+No CLI or MCP command returns the vectors.
+
+## Acquire and verify files
+
+Only the explicit setup steps use the network. Run them outside the store.
+The model and tokenizer are distributed under the
+[model repository's MIT license](https://huggingface.co/intfloat/multilingual-e5-small).
+ONNX Runtime is distributed under its
+[MIT license](https://github.com/microsoft/onnxruntime/blob/main/LICENSE).
+Keep the applicable notices when redistributing artifacts.
+
+```sh
+assets=$(mktemp -d)
+rev=614241f622f53c4eeff9890bdc4f31cfecc418b3
+base="https://huggingface.co/intfloat/multilingual-e5-small/resolve/$rev"
+export E5_MODEL="$assets/model.onnx"
+export E5_TOKENIZER="$assets/tokenizer.json"
+curl -fL "$base/onnx/model.onnx" -o "$E5_MODEL"
+curl -fL "$base/tokenizer.json" -o "$E5_TOKENIZER"
+shasum -a 256 "$E5_MODEL" "$E5_TOKENIZER"
+```
+
+The loader checks both SHA-256 digests before inference.
+
+| File | SHA-256 |
+| --- | --- |
+| model.onnx | `ca456c06b3a9505ddfd9131408916dd79290368331e7d76bb621f1cba6bc8665` |
+| tokenizer.json | `0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39` |
+
+Install a trusted ONNX Runtime 1.24 CPU library for the host architecture.
+The runtime is native executable code. Verify the package against the
+publisher's checksums. Set `E5_RUNTIME` to the absolute path of the shared
+library. For example, with a compatible Python environment and
+[the 1.24.4 wheel](https://pypi.org/project/onnxruntime/1.24.4/#files) installed,
+locate `libonnxruntime.1.24.4.dylib` or `libonnxruntime.so.1.24.4` under
+`onnxruntime/capi`. Python is not needed at runtime.
+
+## Run locally
+
+Build in the checkout. The Rust bindings load the supplied runtime dynamically.
+The ignored integration test requires all three local files.
+
+```sh
+cargo build --locked --release --features e5
+cargo test --locked --release --features e5 --test e5 -- --include-ignored
+bin=./target/release/palimpsest
+store=$(mktemp -d)
+"$bin" --store "$store" serve --e5 "$E5_MODEL" "$E5_TOKENIZER" "$E5_RUNTIME"
+```
+
+Wait for `ready`. Leave this owner running while CLI and MCP clients use
+the same store path. It loads the model once. Clients auto-start only a
+hashed owner, which cannot open an E5 store. If an E5 owner stops, start
+it again explicitly. No model or runtime download occurs on startup.
+
+## Change encoders
+
+Stop the owner first. Use a disposable store or keep a verified backup.
+The [offline rebuild](adr/0005-vector-space.md) covers every namespace,
+including historical versions. Never open a converted store with older
+binaries that predate the space check.
+
+```sh
+"$bin" --store "$store" reindex --e5 "$E5_MODEL" "$E5_TOKENIZER" "$E5_RUNTIME"
+```
+
+If interrupted, reopen with the original encoder or retry the command.
+After a successful rebuild, use the matching encoder. To switch back,
+stop the owner and run `"$bin" --store "$store" reindex --hashed`.

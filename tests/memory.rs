@@ -1,0 +1,602 @@
+use palimpsest::embedding::Hashed;
+use palimpsest::{
+    Assessment, Basis, Claim, Confidence, Error, Observation, RecallHit, RecallMode, RecallReason,
+    Store,
+};
+use std::process::Command;
+
+fn report(origin: &str, text: &str) -> Observation {
+    Observation {
+        text: text.into(),
+        origin: origin.into(),
+        reported_by: "dispatcher".into(),
+        occurred_at: None,
+    }
+}
+
+fn claim(text: &str, premises: &[&str]) -> Claim {
+    Claim {
+        text: text.into(),
+        author: "planner".into(),
+        premises: premises.iter().map(|s| s.to_string()).collect(),
+        assessment: Assessment::Unassessed,
+    }
+}
+
+#[test]
+fn correction_reaches_only_dependent_claims_and_preserves_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path(), Hashed).unwrap();
+    let mut m = store.namespace("shipping").unwrap();
+    let friday = m.observe(report("msg1", "Due Friday"), None).unwrap();
+    let sftp = m.observe(report("msg2", "Deliver by SFTP"), None).unwrap();
+    let mut instructions = claim("SFTP by Friday", &[&friday, &sftp]);
+    let assessment = Assessment::Assessed {
+        confidence: Confidence::WellSupported,
+        basis: vec![Basis::DirectStatement],
+        rationale: "The dispatcher specified both requirements.".into(),
+    };
+    instructions.assessment = assessment.clone();
+    let first = m.derive("delivery.plan", instructions).unwrap();
+    let next = m
+        .derive("delivery.review", claim("Review Thursday", &[&first]))
+        .unwrap();
+    m.derive("delivery.protocol", claim("SFTP", &[&sftp]))
+        .unwrap();
+    assert!(m.resolve("delivery.review").unwrap()[0].reasons.is_empty());
+
+    let wed = m
+        .observe(report("msg3", "Due Wednesday"), Some(&friday))
+        .unwrap();
+    let current = &m.resolve("delivery.plan").unwrap()[0];
+    assert!(current.needs_review);
+    assert_eq!(current.claim.assessment, assessment);
+    assert_eq!(
+        current.reasons[0].path,
+        [first.as_str(), friday.as_str(), wed.as_str()]
+    );
+    assert_eq!(
+        m.resolve("delivery.review").unwrap()[0].reasons[0].path,
+        [next.as_str(), first.as_str(), friday.as_str(), wed.as_str()]
+    );
+    assert!(
+        m.resolve("delivery.protocol").unwrap()[0]
+            .reasons
+            .is_empty()
+    );
+
+    let replacement = m
+        .revise(
+            "delivery.plan",
+            std::slice::from_ref(&first),
+            claim("SFTP by Wednesday", &[&wed, &sftp]),
+        )
+        .unwrap();
+    let stale = m.revise(
+        "delivery.plan",
+        std::slice::from_ref(&first),
+        claim("Stale", &[&friday]),
+    );
+    assert!(matches!(stale, Err(Error::Conflict { actual }) if actual == [replacement.clone()]));
+    drop(store);
+
+    let mut reopened = Store::open(dir.path(), Hashed).unwrap();
+    let m = reopened.namespace("shipping").unwrap();
+    let heads = m.resolve("delivery.plan").unwrap();
+    assert_eq!(heads.len(), 1);
+    assert_eq!(heads[0].id, replacement);
+    assert!(heads[0].reasons.is_empty());
+    assert_eq!(
+        m.history(&replacement).unwrap(),
+        [replacement.clone(), first.clone()]
+    );
+    assert_eq!(m.explain(&first).unwrap().claim.assessment, assessment);
+    assert_eq!(m.explain(&first).unwrap().origins, ["msg1", "msg2"]);
+    assert_eq!(m.explain(&replacement).unwrap().origins, ["msg2", "msg3"]);
+    for _ in 0..3 {
+        let review = m.explain(&next).unwrap();
+        assert_eq!(review.claim.assessment, Assessment::Unassessed);
+        assert!(
+            review
+                .reasons
+                .iter()
+                .any(|r| r.path == [next.as_str(), first.as_str(), replacement.as_str()])
+        );
+    }
+}
+
+#[test]
+fn rejects_stale_creation_invalid_references_and_invalid_assessments() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path(), Hashed).unwrap();
+    let mut m = store.namespace("one").unwrap();
+    let a = m.observe(report("source", "Terms"), None).unwrap();
+    let b = m.observe(report("source", "Same terms"), None).unwrap();
+    let h = m.derive("terms", claim("A", &[&a, &b])).unwrap();
+    assert_eq!(m.explain(&h).unwrap().origins, ["source"]);
+    assert!(matches!(
+        m.derive("terms", claim("B", &[&b])),
+        Err(Error::Conflict { .. })
+    ));
+    assert!(m.observe(report("x", "X"), Some(&h)).is_err());
+    let mut proposal = claim("Unsupported", &[&a]);
+    proposal.assessment = Assessment::Assessed {
+        confidence: Confidence::Supported,
+        basis: vec![],
+        rationale: String::new(),
+    };
+    assert!(m.derive("invalid", proposal).is_err());
+    assert!(m.derive("invalid", claim("Empty", &[])).is_err());
+    assert!(m.derive("invalid", claim("Missing", &["missing"])).is_err());
+    assert!(m.resolve("invalid").unwrap().is_empty());
+    let mut other = store.namespace("other").unwrap();
+    assert!(other.derive("terms", claim("C", &[&a])).is_err());
+    assert!(other.explain(&h).is_err());
+    assert!(other.resolve("terms").unwrap().is_empty());
+}
+
+#[test]
+fn long_lived_store_keeps_observations_readable_and_searchable() {
+    use palimpsest::Record;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path(), Hashed).unwrap();
+    let mut ns = store.namespace("shipping").unwrap();
+    let mut ids = Vec::new();
+    for n in 1..=600 {
+        let id = ns
+            .observe(report(&format!("msg{n}"), &format!("shipment{n}")), None)
+            .unwrap_or_else(|err| panic!("observation {n} failed: {err:?}"));
+        ids.push(id);
+    }
+
+    let check = |store: &mut Store| {
+        let mut ns = store.namespace("shipping").unwrap();
+        for n in [1, 257, 513, 600] {
+            let expected = &ids[n - 1];
+            let text = format!("shipment{n}");
+            let Record::Observation { report, .. } = ns.get(expected).unwrap() else {
+                panic!("expected observation {n}");
+            };
+            assert_eq!(report.text, text);
+            let page = ns.recall(&text, 1, None).unwrap();
+            assert!(
+                matches!(page.hits.as_slice(), [RecallHit::Observation { id, .. }] if id == expected)
+            );
+        }
+    };
+    check(&mut store);
+    drop(store);
+    check(&mut Store::open(dir.path(), Hashed).unwrap());
+}
+
+#[test]
+fn exclusive_owner() {
+    const CHILD: &str = "PALIMPSEST_TEST_LOCK_DIR";
+    if let Some(path) = std::env::var_os(CHILD) {
+        assert!(matches!(
+            Store::open(path.as_ref(), Hashed),
+            Err(Error::Busy)
+        ));
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let owner = Store::open(dir.path(), Hashed).unwrap();
+    let status = Command::new(std::env::current_exe().unwrap())
+        .env(CHILD, dir.path())
+        .args(["--exact", "exclusive_owner"])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    drop(owner);
+    Store::open(dir.path(), Hashed).unwrap();
+}
+
+#[test]
+fn two_summaries_do_not_make_independent_sources() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path(), Hashed).unwrap();
+    let mut m = store.namespace("example").unwrap();
+    let source = m.observe(report("msg1", "Route A"), None).unwrap();
+    let a = m.derive("summary.a", claim("A", &[&source])).unwrap();
+    let b = m.derive("summary.b", claim("A again", &[&source])).unwrap();
+    let mut incorrect = claim("Two independent reports", &[&a, &b]);
+    incorrect.assessment = Assessment::Assessed {
+        confidence: Confidence::WellSupported,
+        basis: vec![Basis::IndependentCorroboration],
+        rationale: "Two summaries agree.".into(),
+    };
+    assert!(matches!(
+        m.derive("combined", incorrect),
+        Err(Error::Invalid(_))
+    ));
+    let id = m.derive("combined", claim("Route A", &[&a, &b])).unwrap();
+    m.observe(report("msg2", "Correction to B"), Some(&source))
+        .unwrap();
+    let result = m.explain(&id).unwrap();
+    assert_eq!(result.origins, ["msg1"]);
+    assert_eq!(result.reasons.len(), 1);
+    assert_eq!(result.claim.assessment, Assessment::Unassessed);
+}
+
+#[test]
+fn discovery_pages_distinct_current_keys_with_literal_prefixes() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path(), Hashed).unwrap();
+    let mut ns = store.namespace("one").unwrap();
+    assert!(ns.discover("", None, 1).unwrap().keys.is_empty());
+    assert!(ns.discover("", None, 0).is_err());
+    assert!(ns.discover("", None, 101).is_err());
+
+    let source = ns.observe(report("msg1", "First"), None).unwrap();
+    let long = "🌿".repeat(125);
+    for key in ["plan.two", "plan.one", "plan_alt", "other"] {
+        ns.derive(key, claim(&long, &[&source])).unwrap();
+    }
+    let old = ns.resolve("plan.one").unwrap().remove(0).id;
+    let update = ns
+        .observe(report("msg2", "Updated"), Some(&source))
+        .unwrap();
+    ns.revise("plan.one", &[old], claim("Revised", &[&update]))
+        .unwrap();
+
+    let page = ns.discover("", None, 2).unwrap();
+    assert_eq!(page.namespace, "one");
+    assert_eq!(page.keys.len(), 2);
+    assert_eq!(page.keys[0].key, "other");
+    assert_eq!(page.keys[0].description, Some("🌿".repeat(120)));
+    assert!(page.keys[0].needs_review);
+    assert_eq!(page.keys[1].key, "plan.one");
+    assert_eq!(page.keys[1].description.as_deref(), Some("Revised"));
+    assert_eq!(page.keys[1].head_count, 1);
+    assert!(!page.keys[1].needs_review);
+    assert_eq!(page.next_after.as_deref(), Some("plan.one"));
+    let rest = ns.discover("", page.next_after.as_deref(), 2).unwrap();
+    assert_eq!(rest.keys.len(), 2);
+    assert_eq!(rest.keys[0].key, "plan.two");
+    assert_eq!(rest.keys[1].key, "plan_alt");
+    assert_eq!(rest.next_after, None);
+    assert_eq!(ns.discover(" P ", None, 100).unwrap().keys.len(), 3);
+    assert_eq!(ns.discover("plan_", None, 20).unwrap().keys.len(), 1);
+    assert!(ns.discover("plan%", None, 20).unwrap().keys.is_empty());
+    assert!(ns.discover("absent", None, 20).unwrap().keys.is_empty());
+    let first = ns.discover("plan.", None, 1).unwrap();
+    let end = ns
+        .discover("plan.", first.next_after.as_deref(), 1)
+        .unwrap();
+    assert_eq!(end.keys[0].key, "plan.two");
+    assert_eq!(end.next_after, None);
+    let other = store.namespace("two").unwrap();
+    assert!(other.discover("", None, 1).unwrap().keys.is_empty());
+    assert_eq!(
+        other.get(&source).unwrap_err().to_string(),
+        other.get("missing").unwrap_err().to_string()
+    );
+}
+
+#[test]
+fn get_follows_exact_evidence_and_both_link_directions_after_restart() {
+    use palimpsest::Record;
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path(), Hashed).unwrap();
+    let mut ns = store.namespace("one").unwrap();
+    let mut original = report("msg1", "Friday");
+    original.occurred_at = Some(123);
+    let a = ns.observe(original, None).unwrap();
+    let first = ns.derive("plan", claim("Ship Friday", &[&a])).unwrap();
+    let b = ns.observe(report("msg2", "Monday"), Some(&a)).unwrap();
+    let last = ns
+        .revise(
+            "plan",
+            std::slice::from_ref(&first),
+            claim("Ship Monday", &[&b]),
+        )
+        .unwrap();
+    drop(store);
+
+    let mut store = Store::open(dir.path(), Hashed).unwrap();
+    let ns = store.namespace("one").unwrap();
+    let prev = ns.explain(&first).unwrap();
+    let Record::Observation {
+        id,
+        report,
+        recorded_at,
+        corrects,
+        corrected_by,
+        ..
+    } = ns.get(&prev.claim.premises[0]).unwrap()
+    else {
+        panic!("expected original report")
+    };
+    assert_eq!(id, a);
+    assert_eq!(report.text, "Friday");
+    assert_eq!(report.origin, "msg1");
+    assert_eq!(report.reported_by, "dispatcher");
+    assert_eq!(report.occurred_at, Some(123));
+    assert!(recorded_at > 123.);
+    assert!(corrects.is_empty());
+    assert_eq!(corrected_by, [b.as_str()]);
+    let Record::Observation {
+        report,
+        corrects,
+        corrected_by,
+        ..
+    } = ns.get(&corrected_by[0]).unwrap()
+    else {
+        panic!("expected correction")
+    };
+    assert_eq!(report.text, "Monday");
+    assert_eq!(corrects, [a.as_str()]);
+    assert!(corrected_by.is_empty());
+    let Record::Claim {
+        id,
+        key,
+        claim,
+        current,
+        supersedes,
+        superseded_by,
+        ..
+    } = ns.get(&first).unwrap()
+    else {
+        panic!("expected historical claim")
+    };
+    assert_eq!(id, first);
+    assert_eq!(key, "plan");
+    assert_eq!(claim.premises, [a]);
+    assert_eq!(claim.assessment, Assessment::Unassessed);
+    assert!(!current);
+    assert!(supersedes.is_empty());
+    assert_eq!(superseded_by, [last.as_str()]);
+    let Record::Claim {
+        current,
+        supersedes,
+        superseded_by,
+        claim,
+        ..
+    } = ns.get(&last).unwrap()
+    else {
+        panic!("expected current claim")
+    };
+    assert!(current);
+    assert_eq!(claim.premises, [b]);
+    assert_eq!(supersedes, [first]);
+    assert!(superseded_by.is_empty());
+}
+
+#[test]
+fn discovery_agrees_with_resolve_for_competing_and_historical_only_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path(), Hashed).unwrap();
+    let mut ns = store.namespace("one").unwrap();
+    let a = ns.observe(report("msg1", "A"), None).unwrap();
+    let b = ns.observe(report("msg2", "B"), Some(&a)).unwrap();
+    let old = ns.derive("archived", claim("A", &[&a])).unwrap();
+    let new = ns.revise("archived", &[old], claim("B", &[&b])).unwrap();
+    let second = ns.derive("current", claim("Signal", &[&a])).unwrap();
+    drop(store);
+
+    // Simulate an imported store with a renamed successor and two heads.
+    // The local writer normally prevents these shapes.
+    {
+        let path = dir.path().join("memory.db");
+        let db =
+            yantrikdb::YantrikDB::new(path.to_str().unwrap(), palimpsest::embedding::DIM).unwrap();
+        db.conn()
+            .execute(
+                "UPDATE memories SET fact_key = 'current',
+                 metadata = json_set(metadata, '$.fact_key', 'current') WHERE rid = ?1",
+                [&new],
+            )
+            .unwrap();
+    }
+    let mut store = Store::open(dir.path(), Hashed).unwrap();
+    let mut ns = store.namespace("one").unwrap();
+    assert!(ns.resolve("archived").unwrap().is_empty());
+    assert_eq!(ns.resolve("current").unwrap().len(), 2);
+    let page = ns.discover("", None, 1).unwrap();
+    assert_eq!(page.next_after, None);
+    assert_eq!(page.keys.len(), 1);
+    let only = &page.keys[0];
+    assert_eq!(only.key, "current");
+    assert_eq!(only.head_count, 2);
+    assert!(only.needs_review);
+    assert!(only.description.is_none());
+
+    let page = ns.recall("Signal", 1, None).unwrap();
+    let [
+        RecallHit::Claim {
+            key,
+            matched_id,
+            versions,
+            ..
+        },
+    ] = page.hits.as_slice()
+    else {
+        panic!("{page:?}");
+    };
+    assert_eq!(key, "current");
+    assert_eq!(matched_id, &second);
+    assert_eq!(versions.len(), 2);
+    assert!(versions.iter().any(|v| v.id == second && v.needs_review));
+    assert!(versions.iter().any(|v| v.id == new && !v.needs_review));
+}
+
+#[test]
+fn lexical_recall_finds_excerpts_and_preserves_corrections_and_assessments() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path(), Hashed).unwrap();
+    let mut ns = store.namespace("dispatch").unwrap();
+    let text = format!("{}Départ Friday.", "background ".repeat(80));
+    let source = ns.observe(report("msg1", &text), None).unwrap();
+    let mut first = claim("Freight by Friday", &[&source]);
+    first.assessment = Assessment::Assessed {
+        confidence: Confidence::Tentative,
+        basis: vec![Basis::Inference],
+        rationale: "Unconfirmed schedule".into(),
+    };
+    let before = first.assessment.clone();
+    let old = ns.derive("schedule", first).unwrap();
+    let correction = ns
+        .observe(report("msg2", "Due Monday"), Some(&source))
+        .unwrap();
+    for _ in 0..2 {
+        let page = ns.recall("When is FREIGHT due?", 5, None).unwrap();
+        assert_eq!(page.namespace, "dispatch");
+        assert_eq!(page.mode, RecallMode::Lexical);
+        assert!(page.hits.iter().any(|h| matches!(h, RecallHit::Claim {key, versions, matched_id,..}
+            if key == "schedule" && matched_id == &old && versions.len() == 1 && versions[0].needs_review)));
+        assert_eq!(ns.resolve("schedule").unwrap()[0].claim.assessment, before);
+    }
+    let revised = ns
+        .revise(
+            "schedule",
+            &[old],
+            claim("Freight by Monday", &[&correction]),
+        )
+        .unwrap();
+    let page = ns.recall("FRIDAY OR \"départ\" -(*", 5, None).unwrap();
+    let [
+        RecallHit::Observation {
+            id,
+            excerpt,
+            origin: Some(origin),
+            reported_by: Some(reporter),
+            reason: RecallReason::TermMatch,
+            needs_review: true,
+            corrected_by,
+        },
+    ] = page.hits.as_slice()
+    else {
+        panic!("{page:?}");
+    };
+    assert_eq!(id, &source);
+    assert_eq!(origin, "msg1");
+    assert_eq!(reporter, "dispatcher");
+    assert!(excerpt.contains("Départ Friday"));
+    assert!(excerpt.chars().count() <= 240);
+    assert_eq!(corrected_by, &[correction]);
+    let page = ns.recall("freight", 5, None).unwrap();
+    assert!(
+        matches!(page.hits.as_slice(), [RecallHit::Claim { matched_id, versions, .. }]
+        if matched_id == &revised && versions.len()==1 && !versions[0].needs_review)
+    );
+    assert!(
+        store
+            .namespace("other")
+            .unwrap()
+            .recall("freight Friday", 1, None)
+            .unwrap()
+            .hits
+            .is_empty()
+    );
+}
+
+#[test]
+fn recall_validates_requests_and_keeps_model_free_search_literal() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path(), Hashed).unwrap();
+    let mut ns = store.namespace("one").unwrap();
+    assert!(ns.recall("unknown", 1, None).unwrap().hits.is_empty());
+    ns.observe(report("msg1", "Departure"), None).unwrap();
+    for q in ["missing", "!?*", "OR NOT NEAR", "dep*"] {
+        assert!(ns.recall(q, 20, None).unwrap().hits.is_empty());
+    }
+    for q in [
+        "   ",
+        "a\0b",
+        &"a".repeat(4097),
+        &(0..65).map(|i| i.to_string()).collect::<Vec<_>>().join(" "),
+    ] {
+        assert!(matches!(ns.recall(q, 1, None), Err(Error::Invalid(_))));
+    }
+    for limit in [0, 21, usize::MAX] {
+        assert!(matches!(
+            ns.recall("departure", limit, None),
+            Err(Error::Invalid(_))
+        ));
+    }
+    assert!(matches!(
+        ns.recall("departure", 5, Some(RecallMode::Semantic)),
+        Err(Error::Embedding(_))
+    ));
+}
+
+#[test]
+fn semantic_recall_uses_query_role_and_skips_reinforcement() {
+    use palimpsest::embedding::{DIM, Embedder, Role, Space};
+    struct Encoder;
+    impl Embedder for Encoder {
+        fn space(&self) -> Space {
+            Space {
+                provider: "fixture",
+                ..Hashed.space()
+            }
+        }
+
+        fn encode(&mut self, role: Role, text: &str) -> Result<Vec<f32>, Error> {
+            let mut values = vec![0.; DIM];
+            let matches = matches!(
+                (role, text),
+                (Role::Query, "When is the cutoff?") | (Role::Passage, "Delivery by noon")
+            );
+            values[usize::from(!matches)] = 1.;
+            Ok(values)
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path(), Encoder).unwrap();
+    store
+        .namespace("other")
+        .unwrap()
+        .observe(report("msg0", "Delivery by noon"), None)
+        .unwrap();
+    let mut ns = store.namespace("one").unwrap();
+    let query = "When is the cutoff?";
+    assert!(ns.recall(query, 1, None).unwrap().hits.is_empty());
+    let source = ns.observe(report("msg1", "Weather"), None).unwrap();
+    let id = ns
+        .derive("deadline", claim("Delivery by noon", &[&source]))
+        .unwrap();
+    for _ in 0..2 {
+        let page = ns.recall(query, 5, None).unwrap();
+        assert_eq!(page.mode, RecallMode::Semantic);
+        assert!(
+            matches!(page.hits.as_slice(), [RecallHit::Claim { matched_id, reason: RecallReason::VectorMatch {similarity}, .. }]
+            if matched_id == &id && *similarity > 0.99),
+            "{page:?}"
+        );
+    }
+    assert!(
+        ns.recall(query, 5, Some(RecallMode::Lexical))
+            .unwrap()
+            .hits
+            .is_empty()
+    );
+    drop(store);
+    let path = dir.path().join("memory.db");
+    let db = yantrikdb::YantrikDB::new(path.to_str().unwrap(), DIM).unwrap();
+    let accesses: i64 = db
+        .conn()
+        .query_row("SELECT SUM(access_count) FROM memories", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(accesses, 0);
+}
+
+#[test]
+fn recall_leaves_oversized_source_labels_for_get() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path(), Hashed).unwrap();
+    let mut ns = store.namespace("demo").unwrap();
+    let origin = "a".repeat(1024);
+    let mut item = report(&origin, "Beacon");
+    item.reported_by = "b".repeat(1025);
+    let id = ns.observe(item, None).unwrap();
+    let page = ns.recall("beacon", 1, None).unwrap();
+    assert!(matches!(page.hits.as_slice(),
+        [RecallHit::Observation { origin: Some(label), reported_by: None, .. }] if label == &origin));
+    let palimpsest::Record::Observation { report, .. } = ns.get(&id).unwrap() else {
+        panic!()
+    };
+    assert_eq!(report.reported_by, "b".repeat(1025));
+}

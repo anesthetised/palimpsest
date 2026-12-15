@@ -1,0 +1,163 @@
+mod command;
+mod ipc;
+mod mcp;
+
+use clap::{Parser, Subcommand};
+use command::{ById, Operation, Reply, Resolve};
+use palimpsest::{Store, embedding::Hashed};
+use std::{io::Read, path::PathBuf, process::ExitCode, time::Duration};
+
+#[derive(Parser)]
+#[command(version, about = "Local, versioned memory for agents")]
+struct Args {
+    /// Private directory for the store and owner socket.
+    #[arg(long)]
+    store: PathBuf,
+    #[arg(long, default_value = "default")]
+    namespace: String,
+    /// Idle lifetime of the owner if started here (auto-start defaults to 300 seconds).
+    #[arg(long, global=true, value_parser=clap::value_parser!(u64).range(1..=86400))]
+    idle_seconds: Option<u64>,
+    #[command(subcommand)]
+    action: Action,
+}
+
+#[derive(Subcommand)]
+enum Action {
+    /// Create a private store directory and initialize the database.
+    Init,
+    /// Run the exclusive store owner in the foreground.
+    Serve {
+        /// Opt into the local multilingual E5 encoder for this owner.
+        #[cfg(feature = "e5")]
+        #[arg(long, num_args=3, value_names=["MODEL", "TOKENIZER", "RUNTIME"])]
+        e5: Option<Vec<PathBuf>>,
+    },
+    /// Rebuild the passage index across all namespaces with the owner stopped.
+    #[cfg(feature = "e5")]
+    Reindex {
+        /// Return to the model-free encoder.
+        #[arg(long, conflicts_with = "e5", required_unless_present = "e5")]
+        hashed: bool,
+        /// Use a pinned local E5 model.
+        #[arg(long, num_args=3, value_names=["MODEL", "TOKENIZER", "RUNTIME"])]
+        e5: Option<Vec<PathBuf>>,
+    },
+    /// Expose memory operations via MCP on stdio.
+    Mcp,
+    /// Record a report from stdin JSON.
+    Observe,
+    /// Create a named claim from stdin JSON.
+    Derive,
+    /// Replace expected versions from stdin JSON.
+    Revise,
+    /// Find observations and current claims by natural-language query.
+    Recall(command::Recall),
+    /// List current keys with review flags and short descriptions.
+    Discover(command::Discover),
+    /// List evidence worth reviewing without changing any record.
+    Review(command::Review),
+    /// Read one observation or claim version by ID.
+    Get { id: String },
+    /// Resolve current claim versions by key.
+    Resolve { key: String },
+    /// List predecessor IDs of a claim version.
+    History { id: String },
+    /// Explain the premises of a claim version.
+    Explain { id: String },
+}
+
+#[cfg(feature = "e5")]
+fn load_e5(paths: &[PathBuf]) -> Result<palimpsest::embedding::E5, palimpsest::Error> {
+    let [model, tokenizer, runtime] = paths else {
+        return Err(palimpsest::Error::Invalid(
+            "expected model, tokenizer and runtime paths",
+        ));
+    };
+    palimpsest::embedding::E5::load(model, tokenizer, runtime)
+}
+
+fn input<T: serde::de::DeserializeOwned>() -> Result<T, &'static str> {
+    let mut buf = Vec::new();
+    std::io::stdin()
+        .take(1_048_577)
+        .read_to_end(&mut buf)
+        .map_err(|_| "stdin read failed")?;
+    if buf.len() > 1_048_576 {
+        return Err("request too large");
+    }
+    serde_json::from_slice(&buf).map_err(|_| "invalid JSON input for this operation")
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> ExitCode {
+    match run(Args::parse()).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("palimpsest: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
+    ipc::private_dir(&args.store)?;
+    let client = ipc::Client {
+        dir: args.store,
+        namespace: args.namespace,
+        idle_seconds: args.idle_seconds.unwrap_or(300),
+    };
+    let op = match args.action {
+        Action::Init => {
+            Store::open(&client.dir, Hashed)?;
+            return Ok(());
+        }
+        Action::Serve {
+            #[cfg(feature = "e5")]
+            e5,
+        } => {
+            #[cfg(feature = "e5")]
+            let store = match e5 {
+                Some(paths) => Store::open(&client.dir, load_e5(&paths)?)?,
+                None => Store::open(&client.dir, Hashed)?,
+            };
+            #[cfg(not(feature = "e5"))]
+            let store = Store::open(&client.dir, Hashed)?;
+            return ipc::serve(
+                &client.dir,
+                args.idle_seconds.map(Duration::from_secs),
+                store,
+            )
+            .await;
+        }
+        #[cfg(feature = "e5")]
+        Action::Reindex { e5, .. } => {
+            if client.namespace != "default" {
+                return Err("reindex applies to all namespaces".into());
+            }
+            let count = match e5 {
+                Some(paths) => Store::reindex(&client.dir, load_e5(&paths)?)?,
+                None => Store::reindex(&client.dir, Hashed)?,
+            };
+            println!("{}", serde_json::json!({"ok":{"indexed":count}}));
+            return Ok(());
+        }
+        Action::Mcp => return mcp::start(client).await,
+        Action::Observe => Operation::Observe(input()?),
+        Action::Derive => Operation::Derive(input()?),
+        Action::Revise => Operation::Revise(input()?),
+        Action::Recall(args) => Operation::Recall(args),
+        Action::Discover(args) => Operation::Discover(args),
+        Action::Review(arg) => Operation::Review(arg),
+        Action::Get { id } => Operation::Get(ById { id }),
+        Action::Resolve { key } => Operation::Resolve(Resolve { key }),
+        Action::History { id } => Operation::History(ById { id }),
+        Action::Explain { id } => Operation::Explain(ById { id }),
+    };
+    let reply = client.call(op).await?;
+    println!("{}", serde_json::to_string(&reply)?);
+    if matches!(reply, Reply::Error(_)) {
+        return Err("operation rejected".into());
+    }
+    Ok(())
+}

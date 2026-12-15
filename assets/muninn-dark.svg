@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 240 240" role="img" aria-label="Palimpsest">
+  <defs>
+    <linearGradient id="ember" x1="0.12" y1="0.1" x2="0.76" y2="1">
+      <stop offset="0" stop-color="#FFF593" />
+      <stop offset="0.5" stop-color="#FFAE33" />
+      <stop offset="1" stop-color="#F87639" />
+    </linearGradient>
+  </defs>
+  <path fill="#E8E7F5" d="M12 201C20 144 25 119 83 72L55 77L94 51L65 50C100 41 113 20 154 20Q181 20 193 39Q199 48 193 68C158 72 146 86 163 106C187 136 185 170 166 193C150 212 120 224 87 219C130 204 146 181 138 152C128 118 78 119 50 158C74 103 110 107 125 86C80 102 55 103 12 201Z" />
+  <path fill="#E8E7F5" d="M205 43Q232 54 233 80Q217 69 202 69Q208 58 205 43Z" />
+  <path fill="#979EDC" d="M17 224C51 189 54 151 100 140C131 133 145 171 116 192C136 159 99 147 78 175C66 192 55 215 17 224Z" />
+  <path fill="#E8E7F5" d="M53 224C83 201 75 182 103 173C98 195 81 215 53 224Z" />
+  <path fill="url(#ember)" d="M141 44Q153 46 178 41L161 52Q151 57 141 44Z" />
+  <circle cx="202" cy="108" r="21" fill="url(#ember)" />
+</svg>
