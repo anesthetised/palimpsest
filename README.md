@@ -240,6 +240,12 @@ Compare retrieval strategies with the [offline benchmark](docs/retrieval.md).
 
 ## Design and verification
 
+Linux CI measures line coverage with E5 enabled. It requires at least 80%
+overall and checks that the MCP subprocess recorded coverage. Download the
+`rust-coverage` artifact from a [CI run](https://github.com/anesthetised/palimpsest/actions/workflows/checks.yml)
+and open `index.html` to inspect individual lines. The optional test that
+loads real E5 weights is excluded from this measurement.
+
 - [Vector space and offline reindexing](docs/adr/0005-vector-space.md)
 - [Store ownership](docs/adr/0002-store-ownership.md)
 - [Revision, forgetting and erasure](docs/adr/0003-memory-lifecycle.md)
