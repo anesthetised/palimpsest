@@ -227,3 +227,9 @@ Compare retrieval strategies with the [offline benchmark](docs/retrieval.md).
   [cross-process integration tests](tests/service.rs)
 - [Fresh-session release check](docs/fresh-session.md)
 - [Preparing release archives](docs/releases.md)
+
+## License
+
+Palimpsest is licensed under the [GNU Affero General Public License, version 3 only](LICENSE)
+(`AGPL-3.0-only`). Binary archives include dependency licenses and attributions
+in `NOTICE`.

@@ -13,7 +13,9 @@ work=$(mktemp -d target/bundle.XXXXXXXX)
 trap 'rm -rf "$work"' EXIT
 for archive in "${archives[@]}"; do
     tar -tzf "target/archives/$archive" > "$work/contents"
-    test "$(cat "$work/contents")" = palimpsest
+    printf '%s\n' LICENSE NOTICE palimpsest | cmp - "$work/contents"
+    tar -xOzf "target/archives/$archive" LICENSE | cmp - LICENSE
+    tar -xOzf "target/archives/$archive" NOTICE | grep -Fx "palimpsest $version (AGPL-3.0-only)"
     cp "target/archives/$archive" "$work/"
 done
 rm "$work/contents"

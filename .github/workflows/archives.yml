@@ -5,6 +5,10 @@ on:
   pull_request:
     paths:
       - .github/workflows/archives.yml
+      - LICENSE
+      - licenses/**
+      - Cargo.lock
+      - scripts/notices.py
       - scripts/package.sh
       - scripts/bundle.sh
       - cliff.toml

@@ -15,7 +15,9 @@ name="palimpsest-v${version#palimpsest }-$host"
 work=$(mktemp -d /tmp/palimpsest.XXXXXXXX)
 trap 'rm -rf "$work"' EXIT
 mkdir -p target/archives
-COPYFILE_DISABLE=1 tar -czf "$work/$name.tar.gz" -C target/release palimpsest
+cargo metadata --locked --format-version 1 --features e5 --filter-platform "$host" |
+    python3 scripts/notices.py > "$work/NOTICE"
+COPYFILE_DISABLE=1 tar -czf "$work/$name.tar.gz" LICENSE -C "$work" NOTICE -C "$PWD/target/release" palimpsest
 tar -xzf "$work/$name.tar.gz" -C "$work"
 test "$("$work/palimpsest" --version)" = "$version"
 "$work/palimpsest" --store "$work/store" init
