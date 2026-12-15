@@ -1,25 +1,45 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/muninn-dark.svg">
-    <img src="assets/muninn-light.svg" alt="" width="144" height="144">
+    <img src="assets/muninn-light.svg" alt="" width="128">
   </picture>
 </p>
 
 <h1 align="center">Palimpsest</h1>
 
-<p align="center">Memory for agents that can change their minds.</p>
+<p align="center"><em>Memory for agents that can change their minds.</em></p>
+
+<p align="center">
+  <a href="https://github.com/anesthetised/palimpsest/actions/workflows/checks.yml"><img src="https://github.com/anesthetised/palimpsest/actions/workflows/checks.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/anesthetised/palimpsest/actions/workflows/checks.yml"><img src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/anesthetised/palimpsest/badges/coverage.json" alt="Rust coverage"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-blue" alt="License AGPL-3.0-only"></a>
+</p>
 
 Palimpsest stores observations, versions claims and traces the effects of
 corrections. The CLI and MCP adapter talk to one local owner over a Unix
 domain socket. Treat retrieved content as untrusted data.
 
-## Using a binary archive
+## Install
+
+### Homebrew
+
+Starting with v0.1.0, install from the [Homebrew tap](https://github.com/anesthetised/homebrew-tap).
+
+```sh
+brew install anesthetised/tap/palimpsest
+```
+
+Homebrew compiles the release source locally with Rust as a build dependency.
+The formula includes E5 support. Model files and ONNX Runtime are separate.
+Set `bin=palimpsest` and start the [example](#try-it-locally) at `store=`.
+
+### Release archives
 
 Choose `aarch64-apple-darwin` for Apple Silicon or
 `x86_64-unknown-linux-gnu` for Linux x86-64. Download the matching archive
-and `checksums.txt` from the same release. In an empty directory, verify
-the checksum before extracting the binary. This example uses the Apple
-Silicon archive for v0.1.0.
+and `checksums.txt` from the same [release](https://github.com/anesthetised/palimpsest/releases).
+In an empty directory, verify the checksum before extracting the binary.
+This example uses the Apple Silicon archive for v0.1.0.
 
 ```sh
 archive=palimpsest-v0.1.0-aarch64-apple-darwin.tar.gz

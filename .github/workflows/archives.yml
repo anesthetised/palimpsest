@@ -10,6 +10,7 @@ on:
       - Cargo.lock
       - scripts/notices.py
       - scripts/package.sh
+      - scripts/palimpsest.rb.in
       - scripts/bundle.sh
       - cliff.toml
       - docs/releases/**
@@ -64,6 +65,7 @@ jobs:
           OUTPUT: ${{ runner.temp }}/preview.md
       - run: echo "$RUNNER_TEMP/git-cliff/bin" >> "$GITHUB_PATH"
       - run: scripts/bundle.sh
+      - run: ruby -c target/bundle-*/palimpsest.rb
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-bundle
