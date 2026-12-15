@@ -6,15 +6,42 @@ Pull requests touching packaging, license files or Cargo metadata run a rehearsa
 
 For v0.1.0, review the [first release notes](releases/v0.1.0.md)
 against the final candidate. Confirm the package version in Cargo.toml and check
-that the intended main commit passed **Checks**. Run **Release archives**
+that the intended main commit passed **CI**. Run **Release archives**
 from Actions on main, or dispatch it with `gh workflow run archives.yml --ref main`.
 
 Download the `release-bundle` artifact within 14 days. Compare `commit.txt`
-with the intended main commit. From the directory containing the two
+with the intended main commit. From the directory containing the three
 archives, run `shasum -a 256 -c checksums.txt`. Review `notes.md` before
 requesting approval for the tag and publication. Check that the notes link
 to the source at the release tag and that the tag will match `commit.txt`.
 Use a fresh run on main for release assets. A PR preview may contain a temporary merge commit.
+
+## Homebrew
+
+The bundle includes two binary archives, a source archive built from the same
+commit and a generated `palimpsest.rb`. The formula builds the source archive
+with Cargo's lockfile and the E5 feature. It pins the SHA-256 of the uploaded
+file. Keep the original bundle for any retries.
+
+After approval, tag the exact commit in `commit.txt`. Publish all three
+`.tar.gz` files and `checksums.txt` with `notes.md` as the release description.
+Keep `commit.txt` and `palimpsest.rb` out of the release assets.
+
+Download the published source archive from the URL in `palimpsest.rb` and
+verify its SHA-256 against the formula. Copy the formula to
+`Formula/palimpsest.rb` in [the tap](https://github.com/anesthetised/homebrew-tap).
+Check the version before updating the tap to avoid reverting a newer release.
+The archive workflow has no write access to the tap.
+
+On a clean machine, verify the published formula.
+
+```sh
+brew install anesthetised/tap/palimpsest
+brew test anesthetised/tap/palimpsest
+```
+
+If installation fails, revert the formula update in the tap and investigate
+before publishing a new version. Keep existing tags and archives intact.
 
 ## Local checks
 

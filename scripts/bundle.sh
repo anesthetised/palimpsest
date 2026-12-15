@@ -3,6 +3,7 @@
 set -euo pipefail
 
 version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Expected a stable version" >&2; exit 1; }
 tag="v$version"
 archives=("palimpsest-$tag-aarch64-apple-darwin.tar.gz" "palimpsest-$tag-x86_64-unknown-linux-gnu.tar.gz")
 if [[ -e "target/bundle-$tag" ]]; then
@@ -19,9 +20,17 @@ for archive in "${archives[@]}"; do
     cp "target/archives/$archive" "$work/"
 done
 rm "$work/contents"
+
+# Pin the tap to the exact source archive distributed with the binaries.
+source_archive="palimpsest-$version.tar.gz"
+git archive --prefix="palimpsest-$version/" HEAD | gzip -n > "$work/$source_archive"
+tar -xOzf "$work/$source_archive" "palimpsest-$version/Cargo.toml" | cmp - Cargo.toml
+source_sha=$(shasum -a 256 "$work/$source_archive" | awk '{print $1}')
+sed -e "s/@VERSION@/$version/g" -e "s/@SHA256@/$source_sha/g" \
+    scripts/palimpsest.rb.in > "$work/palimpsest.rb"
 (
     cd "$work"
-    shasum -a 256 "${archives[@]}" > checksums.txt
+    shasum -a 256 "${archives[@]}" "$source_archive" > checksums.txt
     shasum -a 256 -c checksums.txt
 )
 if [[ "$tag" == v0.1.0 ]]; then

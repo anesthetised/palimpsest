@@ -6,6 +6,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 
 fn command(path: &Path, op: &str) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_palimpsest"));
@@ -19,8 +20,25 @@ fn command(path: &Path, op: &str) -> Command {
 struct Process(Child);
 impl Drop for Process {
     fn drop(&mut self) {
+        // Only MCP uses piped stdin. Send EOF and let it flush its coverage
+        // profile. Store owners must still be killed to simulate a crash.
+        let graceful = self.0.stdin.take().is_some() && !std::thread::panicking();
+        if graceful {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < deadline {
+                match self.0.try_wait() {
+                    Ok(Some(status)) => {
+                        assert!(status.success(), "MCP exited with {status}");
+                        return;
+                    }
+                    Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+                    Err(_) => break,
+                }
+            }
+        }
         let _ = self.0.kill();
         let _ = self.0.wait();
+        assert!(!graceful, "MCP failed to shut down after EOF");
     }
 }
 
@@ -111,7 +129,7 @@ fn disconnected_client_can_recover_after_owner_crash() {
     );
 }
 
-fn mcp(path: &Path) -> (Process, impl FnMut(u64, &str, Value) -> Value) {
+fn mcp(path: &Path) -> impl FnMut(u64, &str, Value) -> Value {
     let mut child = Process(
         command(path, "mcp")
             .stdin(Stdio::piped())
@@ -120,13 +138,12 @@ fn mcp(path: &Path) -> (Process, impl FnMut(u64, &str, Value) -> Value) {
             .unwrap(),
     );
     let mut stdout = BufReader::new(child.0.stdout.take().unwrap());
-    let mut stdin = child.0.stdin.take().unwrap();
     let mut rpc = move |id: u64, method: &str, params: Value| -> Value {
         let mut msg = json!({"jsonrpc":"2.0","method":method,"params":params});
         if id != 0 {
             msg["id"] = json!(id);
         }
-        writeln!(stdin, "{msg}").unwrap();
+        writeln!(child.0.stdin.as_mut().unwrap(), "{msg}").unwrap();
         if id == 0 {
             return Value::Null;
         }
@@ -144,7 +161,7 @@ fn mcp(path: &Path) -> (Process, impl FnMut(u64, &str, Value) -> Value) {
     );
     assert_eq!(info["serverInfo"]["name"], "palimpsest");
     rpc(0, "notifications/initialized", json!({}));
-    (child, rpc)
+    rpc
 }
 
 #[test]
@@ -154,7 +171,7 @@ fn mcp_and_cli_share_request_ids_and_claim_versions() {
     let path = store.as_path();
     let _owner = owner(path);
     let first = cli(path, "observe", &report());
-    let (_client, mut rpc) = mcp(path);
+    let mut rpc = mcp(path);
     let tools = rpc(2, "tools/list", json!({}));
     let names = tools["tools"].as_array().unwrap();
     assert_eq!(names.len(), 10);
@@ -300,7 +317,7 @@ fn lookup_distinguishes_queries_keys_and_sources() {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     let path = &dir.path().join("store");
     let _owner = owner(path);
-    let (_client, mut rpc) = mcp(path);
+    let mut rpc = mcp(path);
     let question = "When do we ship?";
     let error = rpc(
         2,
@@ -421,7 +438,7 @@ fn review_matches_cli_and_survives_restart() {
     );
     drop(first);
     let _second = owner(path);
-    let (_client, mut rpc) = mcp(path);
+    let mut rpc = mcp(path);
     let invoke = |args: Value| json!({"name":"review","arguments":args});
     let page = rpc(2, "tools/call", invoke(json!({})));
     assert_eq!(page["structuredContent"], expected["ok"]);
@@ -440,7 +457,7 @@ fn explicit_observation_links_are_atomic_and_replayable() {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     let path = &dir.path().join("store");
     let _owner = owner(path);
-    let (_client, mut rpc) = mcp(path);
+    let mut rpc = mcp(path);
     let source = cli(path, "observe", &report());
     let a = &source["ok"]["id"];
     let derived = cli(path, "derive", &claim(a));

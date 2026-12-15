@@ -129,7 +129,7 @@ fn run_twice(mut read: impl FnMut(&Path, &str)) {
 #[test]
 fn fresh_session_follows_evidence_across_restart() {
     run_twice(|path, question| {
-        let (_client, mut rpc) = mcp(path);
+        let mut rpc = mcp(path);
         let mut seq = 1;
         let mut call = |name: &str, arguments: Value| {
             seq += 1;

@@ -1,4 +1,4 @@
-name: Checks
+name: CI
 
 on:
   pull_request:
@@ -18,8 +18,10 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    outputs:
+      coverage: ${{ steps.coverage.outputs.percent }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: rustup default stable
@@ -28,5 +30,69 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
       - run: cargo clippy --locked --workspace --all-targets --features e5 -- -D warnings
-      - run: cargo test --locked --workspace --features e5
+      - if: runner.os == 'macOS'
+        run: cargo test --locked --workspace --features e5
+      - if: runner.os == 'Linux'
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-llvm-cov@0.9.1
+      - name: Test with E5 and measure line coverage
+        id: coverage
+        if: runner.os == 'Linux'
+        run: |
+          rustup component add llvm-tools-preview
+          cargo llvm-cov --locked --workspace --features e5 --json --summary-only --output-path "$RUNNER_TEMP/coverage.json"
+          cargo llvm-cov report --locked --html --output-dir "$RUNNER_TEMP/report"
+          percent=$(jq -er '.data[0].totals.lines.percent | numbers | . * 10 | round / 10' "$RUNNER_TEMP/coverage.json")
+          echo "percent=$percent" >> "$GITHUB_OUTPUT"
+          echo "Rust line coverage with E5: $percent%" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload HTML coverage report
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-coverage
+          path: ${{ runner.temp }}/report/html/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Check line coverage and MCP profile
+        if: runner.os == 'Linux'
+        run: |
+          jq -e '
+            .data[0] |
+            if (.totals.lines.percent // 0) < 80 then
+              error("Rust line coverage is below 80%")
+            elif any(.files[]; (.filename | endswith("src/mcp.rs")) and .summary.lines.covered > 0) then
+              true
+            else
+              error("Missing MCP coverage. Check that the stdio process exits cleanly.")
+            end
+          ' "$RUNNER_TEMP/coverage.json"
       - run: cargo test --locked --features e5 --example retrieval
+
+  badge:
+    name: Publish coverage badge
+    needs: rust
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Update coverage.json on the badges branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COVERAGE: ${{ needs.rust.outputs.coverage }}
+        run: |
+          gh auth setup-git
+          git init -q -b badges
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          if git ls-remote --exit-code origin refs/heads/badges; then
+            git pull --ff-only origin badges
+          fi
+          jq -n --argjson pct "$COVERAGE" '{
+            schemaVersion: 1, label: "Rust coverage", message: "\($pct)%",
+            color: (if $pct >= 80 then "brightgreen" elif $pct >= 60 then "yellow" else "red" end)
+          }' > coverage.json
+          git add coverage.json
+          git diff --cached --quiet && exit 0
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -qm "coverage $COVERAGE%"
+          git push origin badges
