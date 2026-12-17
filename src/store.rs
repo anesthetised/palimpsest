@@ -1,9 +1,11 @@
+mod impact;
 mod index;
 mod recall;
 mod review;
 use crate::embedding::{Embedder, Embedding, Role};
 use crate::{Assessment, Basis, Change, Claim, Error, Explanation, Observation, ReviewReason};
 use crate::{KeyPage, KeySummary, Record, Write};
+pub use impact::{Dependent, Impact};
 pub use review::{Candidate as ReviewCandidate, Reason as CandidateReason, ReviewPage};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashSet, VecDeque};

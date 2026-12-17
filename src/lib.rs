@@ -1,7 +1,9 @@
 //! Versioned observations and claims for a single local store owner.
 pub mod embedding;
 mod store;
-pub use store::{CandidateReason, Namespace, ReviewCandidate, ReviewPage, Store};
+pub use store::{
+    CandidateReason, Dependent, Impact, Namespace, ReviewCandidate, ReviewPage, Store,
+};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

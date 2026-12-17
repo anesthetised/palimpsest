@@ -65,6 +65,8 @@ enum Action {
     History { id: String },
     /// Explain the premises of a claim version.
     Explain { id: String },
+    /// Trace current claims that depend on this exact record. Check complete before ruling out dependencies.
+    Impact { id: String },
 }
 
 #[cfg(feature = "e5")]
@@ -152,6 +154,7 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         Action::Get { id } => Operation::Get(ById { id }),
         Action::Resolve { key } => Operation::Resolve(Resolve { key }),
         Action::History { id } => Operation::History(ById { id }),
+        Action::Impact { id } => Operation::Impact(ById { id }),
         Action::Explain { id } => Operation::Explain(ById { id }),
     };
     let reply = client.call(op).await?;

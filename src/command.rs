@@ -113,6 +113,7 @@ pub enum Operation {
     Resolve(Resolve),
     History(ById),
     Explain(ById),
+    Impact(ById),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -201,6 +202,7 @@ impl Request {
             Operation::Get(arg) => return Ok(json!({"record":ns.get(&arg.id)?})),
             Operation::Resolve(arg) => return Ok(json!({"versions":ns.resolve(&arg.key)?})),
             Operation::History(arg) => return Ok(json!({"versions":ns.history(&arg.id)?})),
+            Operation::Impact(arg) => return Ok(json!(ns.impact(&arg.id)?)),
             Operation::Explain(arg) => return Ok(json!({"explanation":ns.explain(&arg.id)?})),
         };
         Ok(json!({"id":ns.write_once(&id,write)?}))
