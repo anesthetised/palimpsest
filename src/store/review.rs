@@ -27,6 +27,7 @@ pub struct Candidate {
 pub enum Reason {
     CorrectedPremise { path: Vec<String> },
     RevisedPremise { path: Vec<String> },
+    DisputedClaim { path: Vec<String> },
     Age { recorded_at: f64 },
     Contradiction { other_id: String },
     Unsummarized { related_ids: Vec<String> },
@@ -102,6 +103,7 @@ impl Namespace<'_> {
                     reasons.push(match change.change {
                         Change::Correction => Reason::CorrectedPremise { path },
                         Change::Revision => Reason::RevisedPremise { path },
+                        Change::Contradiction => Reason::DisputedClaim { path },
                     });
                 }
                 if before.is_some_and(|cutoff| recorded_at < cutoff) {

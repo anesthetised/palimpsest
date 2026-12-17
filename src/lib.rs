@@ -199,12 +199,13 @@ pub struct Explanation {
 pub enum Change {
     Correction,
     Revision,
+    Contradiction,
 }
 
 #[derive(Debug, Serialize)]
 pub struct ReviewReason {
     pub change: Change,
-    /// From the requested version through its premises to the changed record.
+    /// From the requested version through zero or more premises to the reason for review.
     pub path: Vec<String>,
 }
 

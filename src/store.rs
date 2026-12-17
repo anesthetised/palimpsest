@@ -581,6 +581,33 @@ impl Namespace<'_> {
         self.explain_with_limit(id, LIMIT)
     }
 
+    // A challenge ends a review path. It supplies no evidence for the claim.
+    fn append_disputes(
+        &self,
+        path: &[String],
+        reasons: &mut Vec<ReviewReason>,
+        limit: usize,
+    ) -> Result<()> {
+        let id = path.last().expect("a claim path includes its root");
+        for report in self.directed_links(
+            id,
+            LinkDirection::Inbound,
+            &LinkType::Contradicts,
+            limit - reasons.len(),
+        )? {
+            if !matches!(self.read(&report)?.1, Metadata::Observation { .. }) {
+                return Err(Error::Invalid("only observations can dispute a claim"));
+            }
+            let mut witness = path.to_vec();
+            witness.push(report);
+            reasons.push(ReviewReason {
+                change: Change::Contradiction,
+                path: witness,
+            });
+        }
+        Ok(())
+    }
+
     fn explain_with_limit(&self, id: &str, limit: usize) -> Result<Explanation> {
         let (
             text,
@@ -603,6 +630,7 @@ impl Namespace<'_> {
         if premises.len() >= limit {
             return Err(Error::IncompleteTraversal);
         }
+        self.append_disputes(&[id.to_owned()], &mut reasons, limit)?;
         // Retain one shortest witness per changed premise in a shared graph.
         for premise in &premises {
             seen.insert(premise.clone());
@@ -616,6 +644,7 @@ impl Namespace<'_> {
                     corrects()
                 }
                 Metadata::Claim { .. } => {
+                    self.append_disputes(&path, &mut reasons, limit)?;
                     for parent in self.directed_links(
                         &node,
                         LinkDirection::Outbound,

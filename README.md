@@ -183,6 +183,18 @@ When present, `contradicts` lists disagreements from either end. Observations
 also expose outgoing `related_to` and incoming `related_from` IDs. Empty
 lists for these three fields are omitted.
 
+An observation can explicitly dispute a claim version. In that case
+`resolve` and `explain` return `needs_review: true` and a `contradiction`
+reason for that version and every claim that relies on it. For example,
+if report O disputes deadline C and reminder D cites C, the paths are
+`[C, O]` and `[D, C, O]`. Use `get O` to check the objection and any
+corrections to it. The original assessment stays intact.
+
+A new deadline based on the reports can clear the warning. A reminder
+that still cites C keeps it. A dispute between two observations remains
+visible in `get` and `review` without flagging every summary of those reports.
+See [disputed claims](docs/adr/0008-disputed-claims.md).
+
 ## Trace the impact of a premise
 
 Run `"$bin" --store "$store" impact "$id"` or call the read-only MCP tool
@@ -208,7 +220,9 @@ The limit counts scanned records (1–50, default 20), so a page can have
 no candidates and still have a next page. Check `incomplete_ids` on every
 page for records that exceeded the traversal budget.
 
-Each candidate gives an `id`, `origin_count` and `reasons`. A changed
+Each candidate gives an `id`, `origin_count` and `reasons`. A `contradiction`
+identifies a disagreement on the reporting observation. A `disputed_claim`
+gives the path from an affected current claim to that report. A changed
 premise includes the path to the correction or revision. To also check
 current claims recorded before a specific Unix time in seconds, pass
 `before`. Age alone never changes confidence.

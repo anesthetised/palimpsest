@@ -521,13 +521,26 @@ fn explicit_observation_links_are_atomic_and_replayable() {
         "request_mismatch"
     );
     let page = rpc(3, "tools/call", json!({"name":"review","arguments":{}}));
+    let items = page["structuredContent"]["candidates"].as_array().unwrap();
+    assert_eq!(items.len(), 3);
+    let reasons = |id: &Value| &items.iter().find(|item| item["id"] == *id).unwrap()["reasons"];
+    assert_eq!(reasons(b), &json!([{"code":"disputed_claim","path":[b,c]}]));
+    assert_eq!(reasons(c), &json!([{"code":"contradiction","other_id":b}]));
+    let resolved = cli(path, "resolve", &json!("plan"));
+    let version = &resolved["ok"]["versions"][0];
+    assert_eq!(version["needs_review"], true);
     assert_eq!(
-        page["structuredContent"]["candidates"]
-            .as_array()
-            .unwrap()
-            .len(),
-        2
+        version["reasons"],
+        json!([{"change":"contradiction","path":[b,c]}])
     );
+    let explanation = rpc(
+        4,
+        "tools/call",
+        json!({"name":"explain","arguments":{"id":b}}),
+    );
+    assert_eq!(explanation["structuredContent"]["explanation"], *version);
+    let hits = cli(path, "recall", &json!("Ship"));
+    assert_eq!(hits["ok"]["hits"][0]["versions"][0]["needs_review"], true);
     let get = |id| cli(path, "get", id)["ok"]["record"].clone();
     assert_eq!(get(a)["related_from"], json!([c]));
     assert_eq!(get(c)["related_to"], json!([a]));
