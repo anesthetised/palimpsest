@@ -4,8 +4,8 @@
 access to repository contents and cannot create a tag or publish a release.
 Pull requests touching packaging, license files or Cargo metadata run a rehearsal.
 
-For v0.1.0, review the [first release notes](releases/v0.1.0.md)
-against the final candidate. Confirm the package version in Cargo.toml and check
+Review the release notes against the final candidate.
+Confirm the package version in Cargo.toml and check
 that the intended main commit passed **CI**. Run **Release archives**
 from Actions on main, or dispatch it with `gh workflow run archives.yml --ref main`.
 
@@ -67,6 +67,10 @@ git-cliff 2.14.2. The latest reachable stable version tag starts the range.
 Write Conventional Commit subjects and put migration instructions in
 a `BREAKING CHANGE:` footer. The [template](../cliff.toml) lists breaking
 changes first and folds internal changes under a disclosure.
+To introduce a release or explain how to upgrade, add
+`docs/releases/vX.Y.Z.md` with links pinned to the new tag.
+The bundle places this text above the generated changelog.
+The [first release](releases/v0.1.0.md) used handwritten notes alone.
 
 The workflow does not sign or notarize release archives. Checksums detect damaged downloads.
 They do not authenticate the publisher.

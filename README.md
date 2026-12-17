@@ -39,10 +39,10 @@ Choose `aarch64-apple-darwin` for Apple Silicon or
 `x86_64-unknown-linux-gnu` for Linux x86-64. Download the matching archive
 and `checksums.txt` from the same [release](https://github.com/anesthetised/palimpsest/releases).
 In an empty directory, verify the checksum before extracting the binary.
-This example uses the Apple Silicon archive for v0.1.0.
+This example uses the Apple Silicon archive for v0.2.0.
 
 ```sh
-archive=palimpsest-v0.1.0-aarch64-apple-darwin.tar.gz
+archive=palimpsest-v0.2.0-aarch64-apple-darwin.tar.gz
 grep -F "  $archive" checksums.txt | shasum -a 256 -c - &&
   tar -xzf "$archive" &&
   ./palimpsest --version
@@ -261,8 +261,10 @@ configuration is changed at build time.
 For example, call `discover` with `{}` or `{"prefix":"pl","limit":5}`.
 Use the optional `after` field to continue. Call `resolve` with
 `{"key":"plan"}`. Pass `{"id":"..."}` to `get`, `history`, `explain` or `impact`.
-After an upgrade, restart the MCP client and allow any previous owner
-to exit before using new operations.
+After an upgrade, stop the old foreground owner or allow the background
+owner to exit, then restart the MCP client. While a v0.1.0 owner is
+running, even an upgraded CLI can miss dispute warnings and receive
+`invalid_request` for `impact`.
 
 The local protocol uses newline-delimited JSON with a 1 MiB frame limit
 and a 10-second client timeout. The owner checks peer credentials. The default encoder
