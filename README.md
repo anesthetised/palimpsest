@@ -108,6 +108,7 @@ Writes read a JSON object from stdin. CLI responses use `{"ok": ...}` or
 | `resolve KEY` | Current versions, including assessment, origins and review reasons |
 | `history ID` | A claim version and its predecessor IDs |
 | `explain ID` | One specific claim version, its evidence and review reasons |
+| `impact ID` | Current claim versions that depend on this exact record |
 
 For `derive`, `revise` and `resolve`, keys are trimmed and folded to ASCII
 lowercase, then must match `[a-z0-9][a-z0-9._/-]{2,127}`. A malformed key
@@ -182,6 +183,23 @@ When present, `contradicts` lists disagreements from either end. Observations
 also expose outgoing `related_to` and incoming `related_from` IDs. Empty
 lists for these three fields are omitted.
 
+## Trace the impact of a premise
+
+Run `"$bin" --store "$store" impact "$id"` or call the read-only MCP tool
+`impact` with `{"id":"..."}`. After a correction, pass the **original**
+ID to find claims that still rely on it. Use `get` on the replacement
+to look up its `corrects` or `supersedes` IDs.
+
+The result includes `namespace`, `premise_id`, `dependents` and `complete`.
+Each dependent has an `id`, a `key` and one shortest `path` from that
+current version back to the premise. A path with two IDs means direct
+use. Older versions may still appear inside a path. Use `explain` on a
+dependent to check its reasons for review.
+
+**Check `complete` before ruling out dependencies.** If it is false, the
+[traversal or output budget](docs/adr/0007-premise-impact.md#bounds-and-consistency)
+ran out. An empty partial result is inconclusive.
+
 ## Find evidence to revisit
 
 Run `"$bin" --store "$store" review` or call the read-only MCP tool
@@ -222,13 +240,13 @@ runs until stopped unless an idle timeout is supplied.
 
 For a stdio MCP host, use the absolute path to the built binary as the
 command and pass `["--store", "/absolute/private/store", "mcp"]` as arguments.
-All ten operations are tools. Write arguments match CLI JSON exactly.
+All eleven operations are tools. Write arguments match CLI JSON exactly.
 Keep the same request ID across transports when retrying. No host
 configuration is changed at build time.
 
 For example, call `discover` with `{}` or `{"prefix":"pl","limit":5}`.
 Use the optional `after` field to continue. Call `resolve` with
-`{"key":"plan"}`. Pass `{"id":"..."}` to `get`, `history` or `explain`.
+`{"key":"plan"}`. Pass `{"id":"..."}` to `get`, `history`, `explain` or `impact`.
 After an upgrade, restart the MCP client and allow any previous owner
 to exit before using new operations.
 

@@ -174,9 +174,9 @@ fn mcp_and_cli_share_request_ids_and_claim_versions() {
     let mut rpc = mcp(path);
     let tools = rpc(2, "tools/list", json!({}));
     let names = tools["tools"].as_array().unwrap();
-    assert_eq!(names.len(), 10);
+    assert_eq!(names.len(), 11);
     for name in [
-        "recall", "discover", "get", "resolve", "history", "explain", "review",
+        "recall", "discover", "get", "resolve", "history", "explain", "review", "impact",
     ] {
         let tool = names.iter().find(|t| t["name"] == name).unwrap();
         assert_eq!(tool["annotations"]["readOnlyHint"], true);
@@ -216,6 +216,23 @@ fn mcp_and_cli_share_request_ids_and_claim_versions() {
     assert_eq!(
         evidence["structuredContent"]["explanation"]["origins"],
         json!(["msg1"])
+    );
+    let source = &first["ok"]["id"];
+    let impact = rpc(
+        100,
+        "tools/call",
+        json!({"name":"impact","arguments":{"id":source}}),
+    );
+    assert_eq!(
+        impact["structuredContent"],
+        cli(path, "impact", source)["ok"]
+    );
+    assert_eq!(
+        impact["structuredContent"],
+        json!({
+            "namespace":"default", "premise_id":source, "complete":true,
+            "dependents":[{"id":new,"key":"plan","path":[new, source]}]
+        })
     );
     let err = rpc(
         9,

@@ -87,6 +87,12 @@ impl Server {
     async fn history(&self, Parameters(args): Parameters<ById>) -> CallToolResult {
         self.run(Operation::History(args)).await
     }
+    /// Trace current claims that depend on an exact observation or claim version.
+    /// Use the original ID after a correction. If complete is false, dependents may be missing.
+    #[tool(annotations(read_only_hint = true))]
+    async fn impact(&self, Parameters(args): Parameters<ById>) -> CallToolResult {
+        self.run(Operation::Impact(args)).await
+    }
     /// Explain a specific claim version using its original sources. Use get for observation IDs.
     #[tool(annotations(read_only_hint = true))]
     async fn explain(&self, Parameters(args): Parameters<ById>) -> CallToolResult {

@@ -393,6 +393,12 @@ fn discovery_agrees_with_resolve_for_competing_and_historical_only_keys() {
     let mut ns = store.namespace("one").unwrap();
     assert!(ns.resolve("archived").unwrap().is_empty());
     assert_eq!(ns.resolve("current").unwrap().len(), 2);
+    // Both heads share a key. Only one cites the original premise.
+    let affected = ns.impact(&a).unwrap();
+    assert!(affected.complete);
+    assert_eq!(affected.dependents.len(), 1);
+    assert_eq!(affected.dependents[0].id, second);
+    assert_eq!(affected.dependents[0].key, "current");
     let page = ns.discover("", None, 1).unwrap();
     assert_eq!(page.next_after, None);
     assert_eq!(page.keys.len(), 1);

@@ -108,6 +108,7 @@ fn empty_pages_advance_and_oversized_graphs_are_identified() {
     assert_eq!(found, [small]);
     assert_eq!(incomplete, std::slice::from_ref(&large));
     assert_eq!(ns.explain(&large).unwrap().origins.len(), 128);
+    assert_eq!(ns.impact(&ids[0]).unwrap().dependents.len(), 2);
     drop(store);
     let path = dir.path().join("memory.db");
     let db = yantrikdb::YantrikDB::new(path.to_str().unwrap(), palimpsest::embedding::DIM).unwrap();
@@ -175,4 +176,100 @@ fn explicit_links_survive_review_and_shared_origins_count_once() {
     );
     assert!(ns.get(&conflict).is_ok());
     assert!(ns.get(&a).is_ok());
+}
+
+#[test]
+fn impact_tracks_exact_premises_through_replaced_versions_after_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path(), Hashed).unwrap();
+    let mut ns = store.namespace("demo").unwrap();
+    let original = ns.observe(report("first"), None).unwrap();
+    let copy = ns
+        .observe_with_links(report("first"), None, None, Some(&original))
+        .unwrap();
+    let dispute = ns
+        .observe_with_links(report("other"), None, Some(&original), None)
+        .unwrap();
+    ns.derive("unrelated", claim(&[&copy, &dispute])).unwrap();
+    let plan = ns.derive("plan", claim(&[&original])).unwrap();
+    let reminder = ns.derive("reminder", claim(&[&plan])).unwrap();
+    let before = ns.impact(&original).unwrap();
+    assert!(before.complete);
+    assert_eq!(before.dependents.len(), 2);
+    assert_eq!(before.dependents[0].id, plan);
+    assert_eq!(before.dependents[1].id, reminder);
+    let fix = ns.observe(report("correction"), Some(&original)).unwrap();
+    let current = ns
+        .revise("plan", std::slice::from_ref(&plan), claim(&[&fix]))
+        .unwrap();
+    drop(store);
+
+    let mut store = Store::open(dir.path(), Hashed).unwrap();
+    let ns = store.namespace("demo").unwrap();
+    assert_eq!(
+        json!(ns.impact(&original).unwrap()),
+        json!({
+            "namespace":"demo", "premise_id":original, "complete":true,
+            "dependents":[{"id":reminder,"key":"reminder","path":[reminder,plan,original]}]
+        })
+    );
+    assert_eq!(ns.impact(&plan).unwrap().dependents[0].id, reminder);
+    assert_eq!(ns.impact(&fix).unwrap().dependents[0].id, current);
+    let leaf = ns.impact(&current).unwrap();
+    assert!(leaf.complete && leaf.dependents.is_empty());
+}
+
+#[test]
+fn impact_prefers_a_direct_path_and_follows_explicit_reuse_of_an_old_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path(), Hashed).unwrap();
+    let mut ns = store.namespace("demo").unwrap();
+    let origin = ns.observe(report("source"), None).unwrap();
+    let initial = ns.derive("plan", claim(&[&origin])).unwrap();
+    let revised = ns
+        .revise("plan", std::slice::from_ref(&initial), claim(&[&initial]))
+        .unwrap();
+    let child = ns.derive("reminder", claim(&[&origin, &revised])).unwrap();
+    let impact = ns.impact(&origin).unwrap();
+    assert!(impact.complete);
+    assert_eq!(impact.dependents.len(), 2);
+    assert_eq!(impact.dependents[0].path, [child, origin.clone()]);
+    assert_eq!(impact.dependents[1].path, [revised, initial, origin]);
+}
+
+#[test]
+fn impact_rejects_links_from_another_namespace() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path(), Hashed).unwrap();
+    let source = store
+        .namespace("demo")
+        .unwrap()
+        .observe(report("public"), None)
+        .unwrap();
+    let mut other = store.namespace("private").unwrap();
+    let secret = other.observe(report("hidden"), None).unwrap();
+    let foreign = other.derive("plan", claim(&[&secret])).unwrap();
+    drop(store);
+    {
+        // Simulate a corrupted import that bypasses the namespace writer.
+        let path = dir.path().join("memory.db");
+        let db =
+            yantrikdb::YantrikDB::new(path.to_str().unwrap(), palimpsest::embedding::DIM).unwrap();
+        assert_eq!(
+            db.conn()
+                .execute(
+                    "UPDATE record_links SET target_rid = ?1 WHERE source_rid = ?2",
+                    [&source, &foreign]
+                )
+                .unwrap(),
+            1
+        );
+    }
+    let mut store = Store::open(dir.path(), Hashed).unwrap();
+    let ns = store.namespace("demo").unwrap();
+    for id in [&source, &foreign, "missing"] {
+        let err = ns.impact(id).unwrap_err();
+        assert!(matches!(err, Error::Invalid(_)));
+        assert!(!err.to_string().contains(&foreign));
+    }
 }
