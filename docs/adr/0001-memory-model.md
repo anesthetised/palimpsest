@@ -85,7 +85,8 @@ has a correction or a premise cites a superseded claim, return
 `needs_review` with the affected IDs and the path to each reason. Compute this
 at read time initially. A review reason does not prove a claim false.
 The caller decides whether to revise it. Never silently substitute a new
-premise into an old argument.
+premise into an old argument. [ADR 0008](0008-disputed-claims.md) also
+flags explicit challenges to the requested version or any claim in its proof.
 
 `history` follows revision edges. `explain` follows the exact evidence used
 by the requested version, preserving earlier evidence even after correction.

@@ -25,6 +25,7 @@ one or more reasons with links to the evidence.
 | `corrected_premise` | Path from a current claim through the original premise to the correction |
 | `revised_premise` | Path through a specific earlier claim to its successor |
 | `contradiction` | Explicitly conflicting records, with neither side selected as true |
+| `disputed_claim` | Path from a current claim through the [disputed version](0008-disputed-claims.md) to the objection |
 | `unsummarized` | Related reports with distinct origins that lack a shared current summary |
 | `age` | Recording time of a current claim older than the supplied cutoff |
 

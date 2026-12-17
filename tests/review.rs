@@ -273,3 +273,104 @@ fn impact_rejects_links_from_another_namespace() {
         assert!(!err.to_string().contains(&foreign));
     }
 }
+
+#[test]
+fn a_dispute_follows_the_exact_claim_version_through_shared_evidence() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path(), Hashed).unwrap();
+    let mut ns = store.namespace("demo").unwrap();
+    let source = ns.observe(report("dispatch"), None).unwrap();
+    let plan = ns.derive("plan", claim(&[&source])).unwrap();
+    let reminder = ns.derive("reminder", claim(&[&plan])).unwrap();
+    let calendar = ns.derive("calendar", claim(&[&reminder, &plan])).unwrap();
+    let dispute = ns
+        .observe_with_links(report("challenge"), None, Some(&plan), None)
+        .unwrap();
+    drop(store);
+
+    let mut store = Store::open(dir.path(), Hashed).unwrap();
+    let mut ns = store.namespace("demo").unwrap();
+    let head = &ns.resolve("plan").unwrap()[0];
+    assert!(head.needs_review);
+    assert_eq!(head.claim.assessment, claim(&[&source]).assessment);
+    assert_eq!(head.origins, ["dispatch"]);
+    assert_eq!(
+        json!(head.reasons),
+        json!([{"change":"contradiction","path":[plan,dispute]}])
+    );
+    assert_eq!(
+        json!(ns.explain(&calendar).unwrap().reasons),
+        json!([{"change":"contradiction","path":[calendar,plan,dispute]}])
+    );
+    assert!(
+        ns.discover("", None, 10)
+            .unwrap()
+            .keys
+            .iter()
+            .all(|key| key.needs_review)
+    );
+    assert!(ns.impact(&dispute).unwrap().dependents.is_empty());
+
+    // A new version can take both reports into account without citing the disputed claim.
+    let revised = ns
+        .revise(
+            "plan",
+            std::slice::from_ref(&plan),
+            claim(&[&source, &dispute]),
+        )
+        .unwrap();
+    assert!(!ns.resolve("plan").unwrap()[0].needs_review);
+    assert!(ns.explain(&plan).unwrap().needs_review);
+    let stale = json!(ns.resolve("reminder").unwrap()[0].reasons);
+    let reasons = stale.as_array().unwrap();
+    assert_eq!(reasons.len(), 2);
+    assert!(reasons.contains(&json!({"change":"revision","path":[reminder,plan,revised]})));
+    assert!(reasons.contains(&json!({"change":"contradiction","path":[reminder,plan,dispute]})));
+}
+
+#[test]
+fn correcting_a_challenge_does_not_retract_it_or_clear_explicit_reuse() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path(), Hashed).unwrap();
+    let mut ns = store.namespace("demo").unwrap();
+    let source = ns.observe(report("source"), None).unwrap();
+    let old = ns.derive("plan", claim(&[&source])).unwrap();
+    let disputed = ns
+        .observe_with_links(report("challenge"), None, Some(&old), None)
+        .unwrap();
+    ns.observe(report("clarification"), Some(&disputed))
+        .unwrap();
+    let current = ns
+        .revise("plan", std::slice::from_ref(&old), claim(&[&old]))
+        .unwrap();
+    let page = ns.review(None, None, 10).unwrap();
+    let item = page.candidates.iter().find(|c| c.id == current).unwrap();
+    let reasons = json!(item.reasons);
+    let reasons = reasons.as_array().unwrap();
+    assert_eq!(reasons.len(), 2);
+    assert!(reasons.contains(&json!({"code":"disputed_claim","path":[current,old,disputed]})));
+    assert!(reasons.contains(&json!({"code":"revised_premise","path":[current,old,current]})));
+}
+
+#[test]
+fn dispute_paths_share_the_review_output_budget() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path(), Hashed).unwrap();
+    let mut ns = store.namespace("demo").unwrap();
+    let source = ns.observe(report("source"), None).unwrap();
+    let plan = ns.derive("plan", claim(&[&source])).unwrap();
+    for i in 0..64 {
+        ns.observe_with_links(report(&format!("objection-{i}")), None, Some(&plan), None)
+            .unwrap();
+    }
+    let page = ns.review(None, None, 10).unwrap();
+    let item = page.candidates.iter().find(|c| c.id == plan).unwrap();
+    assert_eq!(item.reasons.len(), 64);
+    assert_eq!(item.origin_count, 1);
+    ns.observe_with_links(report("extra"), None, Some(&plan), None)
+        .unwrap();
+    let page = ns.review(None, None, 10).unwrap();
+    assert_eq!(page.incomplete_ids, [plan.as_str()]);
+    assert!(page.candidates.iter().all(|c| c.id != plan));
+    assert_eq!(ns.explain(&plan).unwrap().reasons.len(), 65);
+}

@@ -77,6 +77,7 @@ impl Server {
         self.run(Operation::Get(args)).await
     }
     /// Pass an exact key from discover or recall to inspect all current versions and review reasons.
+    /// A contradiction path ends at the observation disputing a claim in this proof.
     /// For earlier interpretations pass a current claim ID to history.
     #[tool(annotations(read_only_hint = true))]
     async fn resolve(&self, Parameters(args): Parameters<Resolve>) -> CallToolResult {
