@@ -41,7 +41,14 @@ else
         echo "Expected a previous release tag and an untagged candidate" >&2
         exit 1
     fi
-    git-cliff --config cliff.toml "$previous..HEAD" --strip all --output "$work/notes.md"
+    git-cliff --config cliff.toml "$previous..HEAD" --strip all --output "$work/changes.md"
+    test -s "$work/changes.md"
+    if [[ -f "docs/releases/$tag.md" ]]; then
+        cat "docs/releases/$tag.md" > "$work/notes.md"
+        echo >> "$work/notes.md"
+    fi
+    cat "$work/changes.md" >> "$work/notes.md"
+    rm "$work/changes.md"
 fi
 test -s "$work/notes.md"
 git rev-parse HEAD > "$work/commit.txt"
