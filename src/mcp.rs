@@ -54,10 +54,18 @@ impl Server {
     /// Search observations and current claims. Omit mode to use the available default.
     /// Rank measures relevance only. Check all versions and needs_review with resolve(key).
     /// Cite observation origin and reported_by. The reason describes the search match.
-    /// Verify the full report with get(id) and check corrected_by.
+    /// Check context for explicit corrections and disagreements even when needs_review is false.
+    /// Verify with get(id) or explain(id), especially when context.complete is false.
     #[tool(annotations(read_only_hint = true))]
     async fn recall(&self, Parameters(args): Parameters<Recall>) -> CallToolResult {
         self.run(Operation::Recall(args)).await
+    }
+    /// Browse observations and current claim versions by recording time, newest first.
+    /// Optional phrase matches adjacent words. Pass next_after as after with the same filters.
+    /// Check context for later corrections and disputes even with a time cutoff.
+    #[tool(annotations(read_only_hint = true))]
+    async fn timeline(&self, Parameters(args): Parameters<Timeline>) -> CallToolResult {
+        self.run(Operation::Timeline(args)).await
     }
     /// Discover current keys by optional prefix. Pass next_after as after for the next page. Resolve a key before using its contents.
     #[tool(annotations(read_only_hint = true))]

@@ -138,6 +138,8 @@ pub struct RecallPage {
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RecallReason {
+    Recent,
+    PhraseMatch,
     TermMatch,
     VectorMatch { similarity: f64 },
 }
@@ -152,7 +154,11 @@ pub enum RecallHit {
         excerpt: String,
         reason: RecallReason,
         needs_review: bool,
+        corrects: Vec<String>,
         corrected_by: Vec<String>,
+        contradicts: Vec<String>,
+        context: RecallContext,
+        occurred_at: Option<i64>,
     },
     Claim {
         key: String,
@@ -163,7 +169,40 @@ pub enum RecallHit {
 }
 
 #[derive(Debug, Serialize)]
+pub struct TimelinePage {
+    pub namespace: String,
+    pub hits: Vec<TimelineEntry>,
+    pub next_after: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TimelineEntry {
+    pub recorded_at: f64,
+    #[serde(flatten)]
+    pub hit: RecallHit,
+}
+
+/// A bounded preview of explicit disagreements and corrections, outside the hit limit.
+#[derive(Debug, Serialize)]
+pub struct RecallContext {
+    pub items: Vec<ContextItem>,
+    pub complete: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ContextItem {
+    pub change: Change,
+    pub from_id: String,
+    pub id: String,
+    pub excerpt: String,
+    /// Only set when a report disputes a claim version.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current: Option<bool>,
+}
+
+#[derive(Debug, Serialize)]
 pub struct RecallVersion {
+    pub context: RecallContext,
     pub id: String,
     pub excerpt: String,
     pub needs_review: bool,
@@ -194,7 +233,7 @@ pub struct Explanation {
     pub reasons: Vec<ReviewReason>,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Change {
     Correction,

@@ -174,9 +174,10 @@ fn mcp_and_cli_share_request_ids_and_claim_versions() {
     let mut rpc = mcp(path);
     let tools = rpc(2, "tools/list", json!({}));
     let names = tools["tools"].as_array().unwrap();
-    assert_eq!(names.len(), 11);
+    assert_eq!(names.len(), 12);
     for name in [
-        "recall", "discover", "get", "resolve", "history", "explain", "review", "impact",
+        "recall", "timeline", "discover", "get", "resolve", "history", "explain", "review",
+        "impact",
     ] {
         let tool = names.iter().find(|t| t["name"] == name).unwrap();
         assert_eq!(tool["annotations"]["readOnlyHint"], true);
@@ -547,4 +548,47 @@ fn explicit_observation_links_are_atomic_and_replayable() {
     assert_eq!(get(b)["contradicts"], json!([c]));
     assert_eq!(get(c)["contradicts"], json!([b]));
     assert_eq!(get(b)["current"], true);
+}
+
+#[test]
+fn timeline_matches_cli_and_mcp() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let store = dir.path().join("store");
+    let path = store.as_path();
+    let _owner = owner(path);
+    let first = cli(path, "observe", &report())["ok"]["id"].clone();
+    let correction = json!({
+        "request_id":"later", "correction":first,
+        "report":{"text":"Due Monday","origin":"msg2","reported_by":"dispatch"}
+    });
+    let fix = cli(path, "observe", &correction)["ok"]["id"].clone();
+    let mut rpc = mcp(path);
+    let first_page = rpc(
+        2,
+        "tools/call",
+        json!({"name":"timeline","arguments":{"query":"Due","limit":1}}),
+    );
+    assert_eq!(first_page["structuredContent"]["next_after"], fix);
+    let next = rpc(
+        3,
+        "tools/call",
+        json!({"name":"timeline","arguments":{"query":"Due","limit":1,"after":fix}}),
+    );
+    let output = command(path, "timeline")
+        .args(["Due", "--limit", "1", "--after", fix.as_str().unwrap()])
+        .output()
+        .unwrap();
+    let result = serde_json::from_slice::<Value>(&output.stdout).unwrap();
+    assert_eq!(next["structuredContent"], result["ok"]);
+    assert_eq!(result["ok"]["hits"][0]["id"], first);
+    assert_eq!(
+        result["ok"]["hits"][0]["context"]["items"][0]["excerpt"],
+        "Due Monday"
+    );
+    assert_eq!(result["ok"]["next_after"], Value::Null);
+    let bad = command(path, "timeline")
+        .args(["--before", "NaN"])
+        .output()
+        .unwrap();
+    assert!(!bad.status.success());
 }

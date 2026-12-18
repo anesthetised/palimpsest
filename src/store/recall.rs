@@ -1,8 +1,13 @@
 use super::{Metadata, Namespace, Result, corrects};
 use crate::embedding::{Embedder, Embedding, Hashed, Role};
-use crate::{Error, RecallHit, RecallMode, RecallPage, RecallReason, RecallVersion};
-use std::collections::{BTreeSet, HashSet};
-use yantrikdb::{LinkDirection, RecallQuery, YantrikDbError as DbError};
+use crate::{
+    Change, ContextItem, Error, RecallContext, RecallHit, RecallMode, RecallPage, RecallReason,
+    RecallVersion,
+};
+use std::collections::{BTreeSet, HashSet, VecDeque};
+use yantrikdb::{LinkDirection, LinkType, RecallQuery, YantrikDbError as DbError};
+
+mod timeline;
 
 struct Candidate {
     id: String,
@@ -33,6 +38,23 @@ fn lexical_excerpt(snippet: &str) -> String {
         .collect()
 }
 
+fn validate_query(query: &str) -> Result<&str> {
+    let query = query.trim();
+    if query.is_empty() || query.len() > 4096 || query.contains('\0') {
+        return Err(Error::Invalid(
+            "expected a query of 1 to 4096 bytes without NUL",
+        ));
+    }
+    Ok(query)
+}
+
+fn validate_limit(limit: usize) -> Result<()> {
+    if !(1..=20).contains(&limit) {
+        return Err(Error::Invalid("limit must be between 1 and 20"));
+    }
+    Ok(())
+}
+
 impl Namespace<'_> {
     /// Rank records, then resolve the matching keys under the same owner.
     /// Each key counts once, even when several current versions disagree.
@@ -42,15 +64,8 @@ impl Namespace<'_> {
         limit: usize,
         mode: Option<RecallMode>,
     ) -> Result<RecallPage> {
-        let query = query.trim();
-        if query.is_empty() || query.len() > 4096 || query.contains('\0') {
-            return Err(Error::Invalid(
-                "expected a query of 1 to 4096 bytes without NUL",
-            ));
-        }
-        if !(1..=20).contains(&limit) {
-            return Err(Error::Invalid("limit must be between 1 and 20"));
-        }
+        let query = validate_query(query)?;
+        validate_limit(limit)?;
         let semantic = self.model.space() != Hashed.space();
         let mode = mode.unwrap_or(if semantic {
             RecallMode::Semantic
@@ -69,7 +84,7 @@ impl Namespace<'_> {
         let mut hits = Vec::new();
         let mut keys = HashSet::new();
         for candidate in candidates {
-            let Some(hit) = self.resolve_candidate(candidate, &mut keys)? else {
+            let Some(hit) = self.resolve_candidate(candidate, Some(&mut keys))? else {
                 continue;
             };
             hits.push(hit);
@@ -87,7 +102,7 @@ impl Namespace<'_> {
     fn resolve_candidate(
         &self,
         candidate: Candidate,
-        keys: &mut HashSet<String>,
+        mut keys: Option<&mut HashSet<String>>,
     ) -> Result<Option<RecallHit>> {
         let Candidate {
             id,
@@ -98,10 +113,25 @@ impl Namespace<'_> {
             Metadata::Observation {
                 origin,
                 reported_by,
-                ..
+                occurred_at,
             } => {
                 let corrected_by = self.links(&id, LinkDirection::Inbound, corrects())?;
+                let contradicts = self.links(&id, LinkDirection::Both, LinkType::Contradicts)?;
+                let context = self.preview(
+                    corrected_by
+                        .iter()
+                        .map(|to| (Change::Correction, &id, to))
+                        .chain(
+                            contradicts
+                                .iter()
+                                .map(|to| (Change::Contradiction, &id, to)),
+                        ),
+                )?;
                 RecallHit::Observation {
+                    corrects: self.links(&id, LinkDirection::Outbound, corrects())?,
+                    contradicts,
+                    context,
+                    occurred_at,
                     id,
                     origin: label(origin),
                     reported_by: label(reported_by),
@@ -112,7 +142,7 @@ impl Namespace<'_> {
                 }
             }
             Metadata::Claim { fact_key, .. } => {
-                if keys.contains(&fact_key) {
+                if keys.as_ref().is_some_and(|seen| seen.contains(&fact_key)) {
                     return Ok(None);
                 }
                 let heads = self.resolve(&fact_key)?;
@@ -120,19 +150,30 @@ impl Namespace<'_> {
                 if !heads.iter().any(|head| head.id == id) {
                     return Ok(None);
                 }
-                keys.insert(fact_key.clone());
+                if let Some(seen) = keys.as_mut() {
+                    seen.insert(fact_key.clone());
+                }
                 let versions = heads
                     .into_iter()
-                    .map(|head| RecallVersion {
-                        excerpt: if head.id == id {
-                            snippet.clone()
-                        } else {
-                            excerpt(&head.claim.text)
-                        },
-                        id: head.id,
-                        needs_review: head.needs_review,
+                    .map(|head| {
+                        let context = self.preview(head.reasons.iter().filter_map(|reason| {
+                            let [.., from, to] = reason.path.as_slice() else {
+                                return None;
+                            };
+                            (reason.change != Change::Revision).then_some((reason.change, from, to))
+                        }))?;
+                        Ok(RecallVersion {
+                            context,
+                            excerpt: if head.id == id {
+                                snippet.clone()
+                            } else {
+                                excerpt(&head.claim.text)
+                            },
+                            id: head.id,
+                            needs_review: head.needs_review,
+                        })
                     })
-                    .collect();
+                    .collect::<Result<Vec<_>>>()?;
                 RecallHit::Claim {
                     key: fact_key,
                     matched_id: id,
@@ -142,6 +183,64 @@ impl Namespace<'_> {
             }
         };
         Ok(Some(hit))
+    }
+
+    // Preview direct edges first, then follow corrections to their endpoints.
+    // Do not walk a disagreement in reverse or add any preview to the evidence.
+    fn preview<'a>(
+        &self,
+        links: impl Iterator<Item = (Change, &'a String, &'a String)>,
+    ) -> Result<RecallContext> {
+        const MAX_ITEMS: usize = 8;
+        let mut queue: VecDeque<_> = links
+            .take(MAX_ITEMS + 1)
+            .map(|(kind, from, to)| (kind, from.clone(), to.clone()))
+            .collect();
+        // A claim may cite both a report and a correction to that report.
+        // Each correcting observation has only one correction target.
+        let direct: HashSet<_> = queue
+            .iter()
+            .filter(|(change, _, _)| *change == Change::Correction)
+            .map(|(_, _, id)| id.clone())
+            .collect();
+        let mut items = Vec::new();
+        let mut expanded = HashSet::new();
+        while items.len() < MAX_ITEMS {
+            let Some((change, from_id, id)) = queue.pop_front() else {
+                break;
+            };
+            let (text, meta, _) = self.read(&id)?;
+            let current = match meta {
+                Metadata::Claim { fact_key, .. } => {
+                    Some(self.db.fact_key_heads(&fact_key, self.name)?.contains(&id))
+                }
+                Metadata::Observation { .. } => {
+                    let remaining = MAX_ITEMS - items.len();
+                    if queue.len() < remaining && expanded.insert(id.clone()) {
+                        let children = self.links(&id, LinkDirection::Inbound, corrects())?;
+                        queue.extend(
+                            children
+                                .into_iter()
+                                .filter(|child| !direct.contains(child))
+                                .take(remaining - queue.len())
+                                .map(|child| (Change::Correction, id.clone(), child)),
+                        );
+                    }
+                    None
+                }
+            };
+            items.push(ContextItem {
+                change,
+                from_id,
+                id,
+                excerpt: excerpt(&text),
+                current,
+            });
+        }
+        Ok(RecallContext {
+            items,
+            complete: queue.is_empty(),
+        })
     }
 
     fn lexical(&self, query: &str, budget: usize) -> Result<Vec<Candidate>> {
