@@ -1,0 +1,10 @@
+[
+  {"query":"What is the planetarium wristband made of, how is it worn and what is the last admission time?","evidence":["ticket","hours"],"related":["entry"],"facts":{"copper":["metal"],"left wrist":["wrist"],"21:30":["hours"]}},
+  {"query":"Planetarium wristband material and placement","evidence":["ticket"],"related":["entry"],"facts":{"copper":["metal"],"left wrist":["wrist"]}},
+  {"query":"Aquarium visitor backpack locker and deposit","evidence":["flyer","deposit"],"related":["storage"],"facts":{"locker":["bag","bag-copy"],"five coins":["deposit"]}},
+  {"query":"Where does the granite ferry depart?","evidence":["final"],"facts":{"Pier 12":["final"]}},
+  {"query":"Which conflicting directions were logged for Juniper bridge access?","evidence":["log"],"related":["route"],"facts":{"east report":["east"],"west report":["west"]}},
+  {"query":"Which two sources give the amber shuttle return time?","evidence":["late","poster"],"facts":{"log at 19:00":["late"],"poster at 19:00":["poster"]}},
+  {"query":"How much is a planetarium ticket?","evidence":[],"facts":{}},
+  {"query":"Parachute inspection interval","evidence":[],"facts":{}}
+]

@@ -1,0 +1,23 @@
+[
+  {"id":"metal","origin":"ticket","text":"The planetarium wristband must be copper for admission."},
+  {"id":"wrist","origin":"ticket","text":"The planetarium wristband must go on the left wrist for admission."},
+  {"id":"hours","text":"The planetarium stops admitting guests at 21:30."},
+  {"id":"entry","key":"planetarium.access","text":"Late admission needs the metal bracelet before closing.","premises":["metal","hours"]},
+
+  {"id":"bag","origin":"flyer","text":"At the aquarium, a visitor must leave their backpack in a locker."},
+  {"id":"bag-copy","origin":"flyer","text":"At the aquarium, a visitor must leave their backpack in a locker."},
+  {"id":"deposit","text":"The refundable locker deposit is five coins."},
+  {"id":"storage","key":"visitor.storage","text":"Aquarium storage rules include a deposit.","premises":["bag","deposit"]},
+
+  {"id":"dock","text":"The granite ferry leaves from Dock 7."},
+  {"id":"move","text":"Use Dock 8 instead.","corrects":"dock"},
+  {"id":"final","text":"Final departure point is Pier 12.","corrects":"move"},
+
+  {"id":"east","origin":"log","text":"Juniper bridge access is via the east span."},
+  {"id":"west","origin":"log","text":"Juniper bridge access is via the west span.","contradicts":"east"},
+  {"id":"height","text":"The clearance is four metres."},
+  {"id":"route","key":"bridge.route","text":"Juniper access and clearance were logged together.","premises":["east","height"]},
+
+  {"id":"late","text":"The amber shuttle returns at 19:00 and stops at the pier."},
+  {"id":"poster","text":"The amber shuttle returns at 19:00 and stops at the pier."}
+]
