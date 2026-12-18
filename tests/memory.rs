@@ -408,6 +408,24 @@ fn discovery_agrees_with_resolve_for_competing_and_historical_only_keys() {
     assert!(only.needs_review);
     assert!(only.description.is_none());
 
+    let page = ns.timeline(None, None, None, 10).unwrap();
+    let matches: Vec<_> = page
+        .hits
+        .iter()
+        .filter_map(|entry| match &entry.hit {
+            RecallHit::Claim {
+                matched_id,
+                versions,
+                ..
+            } => {
+                assert_eq!(versions.len(), 2);
+                Some(matched_id)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(matches.len(), 2);
+    assert!(matches.contains(&&second) && matches.contains(&&new));
     let page = ns.recall("Signal", 1, None).unwrap();
     let [
         RecallHit::Claim {
@@ -470,6 +488,7 @@ fn lexical_recall_finds_excerpts_and_preserves_corrections_and_assessments() {
             reason: RecallReason::TermMatch,
             needs_review: true,
             corrected_by,
+            ..
         },
     ] = page.hits.as_slice()
     else {
@@ -605,4 +624,198 @@ fn recall_leaves_oversized_source_labels_for_get() {
         panic!()
     };
     assert_eq!(report.reported_by, "b".repeat(1025));
+}
+
+#[test]
+fn timeline_pages_by_recording_time_then_id_with_current_context() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path(), Hashed).unwrap();
+    let other = store
+        .namespace("other")
+        .unwrap()
+        .observe(report("hidden", "Blue train"), None)
+        .unwrap();
+    let mut ns = store.namespace("dispatch").unwrap();
+    let mut early = report("msg1", "Blue train on Friday");
+    early.occurred_at = Some(999);
+    let a = ns.observe(early, None).unwrap();
+    let b = ns
+        .observe(report("msg2", "Blue train on Monday"), None)
+        .unwrap();
+    ns.observe(report("msg3", "Blue cargo train"), None)
+        .unwrap();
+    let old = ns.derive("plan", claim("Blue train", &[&a])).unwrap();
+    let new = ns
+        .revise("plan", &[old], claim("Blue train revised", &[&b]))
+        .unwrap();
+    let fix = ns
+        .observe(report("msg4", "Moved to Wednesday"), Some(&a))
+        .unwrap();
+    drop(store);
+    {
+        let path = dir.path().join("memory.db");
+        let db =
+            yantrikdb::YantrikDB::new(path.to_str().unwrap(), palimpsest::embedding::DIM).unwrap();
+        db.conn().execute(
+            "UPDATE memories SET created_at = CASE WHEN rid = ?1 THEN 30 WHEN rid = ?2 THEN 20 ELSE 10 END",
+            [&fix, &new],
+        ).unwrap();
+    }
+    let mut store = Store::open(dir.path(), Hashed).unwrap();
+    let mut ns = store.namespace("dispatch").unwrap();
+    let page = ns.timeline(None, None, None, 1).unwrap();
+    assert_eq!(page.next_after.as_ref(), Some(&fix));
+    assert_eq!(page.hits[0].recorded_at, 30.);
+    let query = Some("BLUE train");
+    let page = ns.timeline(query, None, None, 1).unwrap();
+    assert_eq!(page.next_after.as_ref(), Some(&new));
+    assert!(
+        matches!(&page.hits[0].hit, RecallHit::Claim { matched_id, reason: RecallReason::PhraseMatch, .. } if matched_id == &new)
+    );
+    let newer = ns
+        .observe(report("msg5", "Blue train later"), None)
+        .unwrap();
+    let mut cursor = page.next_after;
+    let mut expected = [&a, &b];
+    expected.sort();
+    for id in expected.into_iter().rev() {
+        let page = ns.timeline(query, None, cursor.as_deref(), 1).unwrap();
+        assert_eq!(page.hits.len(), 1);
+        assert_eq!(page.hits[0].recorded_at, 10.);
+        let RecallHit::Observation {
+            id: actual,
+            context,
+            occurred_at,
+            ..
+        } = &page.hits[0].hit
+        else {
+            panic!()
+        };
+        assert_eq!(actual, id);
+        assert_ne!(actual, &newer);
+        if id == &a {
+            assert_eq!(*occurred_at, Some(999));
+            assert_eq!(context.items[0].id, fix);
+        }
+        cursor = page.next_after;
+    }
+    assert!(cursor.is_none());
+    let before = ns.timeline(query, Some(20.), None, 5).unwrap();
+    assert_eq!(before.hits.len(), 2);
+    assert!(before.hits.iter().any(|e|matches!(&e.hit, RecallHit::Observation{context,..} if context.items.iter().any(|i| i.id==fix))));
+    assert!(
+        ns.timeline(None, Some(10.), None, 5)
+            .unwrap()
+            .hits
+            .is_empty()
+    );
+    for input in ["OR", "train\" OR \"Blue", "!!!"] {
+        assert!(
+            ns.timeline(Some(input), None, None, 5)
+                .unwrap()
+                .hits
+                .is_empty()
+        );
+    }
+    for id in [&other, "unknown", ""] {
+        assert!(matches!(
+            ns.timeline(None, None, Some(id), 5),
+            Err(Error::Invalid(_))
+        ));
+    }
+    for time in [-1., f64::NAN, f64::INFINITY] {
+        assert!(matches!(
+            ns.timeline(None, Some(time), None, 5),
+            Err(Error::Invalid(_))
+        ));
+    }
+    for q in [" ", "x\0", &"q".repeat(4097)] {
+        assert!(matches!(
+            ns.timeline(Some(q), None, None, 5),
+            Err(Error::Invalid(_))
+        ));
+    }
+    for limit in [0, 21] {
+        assert!(matches!(
+            ns.timeline(None, None, None, limit),
+            Err(Error::Invalid(_))
+        ));
+    }
+}
+
+#[test]
+fn recall_includes_later_reports_outside_the_ranking_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path(), Hashed).unwrap();
+    let mut ns = store.namespace("dispatch").unwrap();
+    let a = ns
+        .observe(report("msg1", "Zeppelin due Friday"), None)
+        .unwrap();
+    let b = ns
+        .observe_with_links(report("msg2", "No delivery"), None, Some(&a), None)
+        .unwrap();
+    let page = ns.recall("Zeppelin", 1, None).unwrap();
+    assert!(
+        matches!(&page.hits[0],RecallHit::Observation {contradicts, needs_review:false,context,..}
+        if contradicts == std::slice::from_ref(&b) && context.items[0].excerpt=="No delivery")
+    );
+    let c = ns.observe(report("msg3", "Due Monday"), Some(&a)).unwrap();
+    let d = ns.observe(report("msg4", "Due Tuesday"), Some(&c)).unwrap();
+    let first = ns.derive("plan", claim("Dispatch", &[&a])).unwrap();
+    ns.derive("reminder", claim("Notification", &[&first]))
+        .unwrap();
+    let dispute = ns
+        .observe_with_links(report("msg5", "Unconfirmed"), None, Some(&first), None)
+        .unwrap();
+    drop(store);
+    let mut store = Store::open(dir.path(), Hashed).unwrap();
+    let mut ns = store.namespace("dispatch").unwrap();
+    let page = ns.recall("Zeppelin", 1, None).unwrap();
+    let RecallHit::Observation { context, .. } = &page.hits[0] else {
+        panic!()
+    };
+    assert!(context.complete);
+    assert_eq!(context.items.len(), 3);
+    assert!(
+        context
+            .items
+            .iter()
+            .any(|i| i.id == d && i.from_id == c && i.excerpt == "Due Tuesday")
+    );
+    let page = ns.recall("Notification", 1, None).unwrap();
+    let RecallHit::Claim { versions, .. } = &page.hits[0] else {
+        panic!()
+    };
+    let evidence = &versions[0].context;
+    assert_eq!(evidence.items.len(), 3);
+    assert!(evidence.items.iter().any(|i| i.id == dispute
+        && i.from_id == first
+        && i.change == palimpsest::Change::Contradiction));
+    assert!(evidence.items.iter().any(|i| i.id == d && i.from_id == c));
+    ns.derive("summary", claim("Recap", &[&a, &c])).unwrap();
+    let page = ns.recall("Recap", 1, None).unwrap();
+    let RecallHit::Claim { versions, .. } = &page.hits[0] else {
+        panic!()
+    };
+    assert_eq!(versions[0].context.items.len(), 2);
+    let page = ns.recall("Unconfirmed", 1, None).unwrap();
+    assert!(
+        matches!(&page.hits[0], RecallHit::Observation{context,..} if context.items[0].current==Some(true))
+    );
+    let page = ns.recall("Monday", 1, None).unwrap();
+    assert!(
+        matches!(&page.hits[0], RecallHit::Observation{corrects,..} if corrects==std::slice::from_ref(&a))
+    );
+    for n in 4..=9 {
+        ns.observe(report(&format!("update{n}"), "Updated"), Some(&a))
+            .unwrap();
+        if n >= 8 {
+            let page = ns.recall("Zeppelin", 1, None).unwrap();
+            let RecallHit::Observation { context, .. } = &page.hits[0] else {
+                panic!()
+            };
+            assert_eq!(context.items.len(), 8);
+            assert_eq!(context.complete, n == 8);
+        }
+    }
 }

@@ -54,6 +54,22 @@ pub struct Recall {
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct Timeline {
+    /// A literal phrase in the stored text. Omit to browse recent records.
+    pub query: Option<String>,
+    /// Only records written strictly before these Unix seconds.
+    #[arg(long, value_parser = parse_cutoff)]
+    pub before: Option<f64>,
+    /// Exclusive record ID from the preceding page's next_after.
+    #[arg(long)]
+    pub after: Option<String>,
+    /// Page size from 1 to 20. Defaults to 5.
+    #[arg(long)]
+    pub limit: Option<usize>,
+}
+
+#[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct Discover {
     /// Literal key prefix. Omit to explore all current keys.
     #[arg(long)]
@@ -107,6 +123,7 @@ pub enum Operation {
     Derive(Derive),
     Revise(Revise),
     Recall(Recall),
+    Timeline(Timeline),
     Discover(Discover),
     Review(Review),
     Get(ById),
@@ -186,6 +203,14 @@ impl Request {
             Operation::Recall(arg) => {
                 let page = ns.recall(&arg.query, arg.limit.unwrap_or(5), arg.mode)?;
                 return Ok(json!(page));
+            }
+            Operation::Timeline(arg) => {
+                return Ok(json!(ns.timeline(
+                    arg.query.as_deref(),
+                    arg.before,
+                    arg.after.as_deref(),
+                    arg.limit.unwrap_or(5)
+                )?));
             }
             Operation::Discover(arg) => {
                 let page = ns.discover(

@@ -39,10 +39,10 @@ Choose `aarch64-apple-darwin` for Apple Silicon or
 `x86_64-unknown-linux-gnu` for Linux x86-64. Download the matching archive
 and `checksums.txt` from the same [release](https://github.com/anesthetised/palimpsest/releases).
 In an empty directory, verify the checksum before extracting the binary.
-This example uses the Apple Silicon archive for v0.2.0.
+This example uses the Apple Silicon archive for v0.3.0.
 
 ```sh
-archive=palimpsest-v0.2.0-aarch64-apple-darwin.tar.gz
+archive=palimpsest-v0.3.0-aarch64-apple-darwin.tar.gz
 grep -F "  $archive" checksums.txt | shasum -a 256 -c - &&
   tar -xzf "$archive" &&
   ./palimpsest --version
@@ -80,6 +80,7 @@ for `OBSERVATION_ID` in the following example.
 {"request_id":"r2","key":"plan","claim":{"text":"Ship Friday","author":"planner","premises":["OBSERVATION_ID"],"assessment":"unassessed"}}
 JSON
 "$bin" --store "$store" recall "When do we ship?" --limit 5
+"$bin" --store "$store" timeline "Friday" --limit 5
 "$bin" --store "$store" discover --prefix pl --limit 5
 "$bin" --store "$store" resolve plan
 "$bin" --store "$store" get OBSERVATION_ID
@@ -102,6 +103,7 @@ Writes read a JSON object from stdin. CLI responses use `{"ok": ...}` or
 | `derive` | `request_id`, `key`, `claim` with at least one premise ID |
 | `revise` | Same as derive plus `expected`, the complete array of current claim IDs |
 | `recall` | `QUERY`, optional `--limit N` and `--mode lexical\|semantic` |
+| `timeline` | Optional `QUERY`, `--before SECONDS`, `--after ID` and `--limit N` |
 | `discover` | Optional `--prefix TEXT`, `--limit N` and `--after KEY` |
 | `review` | Optional `--before SECONDS`, `--after ID` and `--limit N` |
 | `get ID` | An observation or exact claim version with its direct links |
@@ -156,6 +158,54 @@ Excerpts are capped at 240 characters. Search considers up to three times
 the requested count before grouping and filtering, so the list can be short.
 Reads skip reinforcement and leave assessments unchanged.
 
+### Check corrections and disagreements
+
+A search for "Friday" can return a report that someone later corrected
+to "Monday". The correction need not contain the search term. Both
+`recall` and `timeline` show it beside the original, even with `limit: 1`.
+
+- Observations include direct `corrects`, `corrected_by` and `contradicts`
+  IDs. A disagreement alone leaves `needs_review` false on an observation.
+- Each observation and each current claim version has a `context` object.
+  Its `items` preview explicit corrections and disagreements, including
+  corrections to those reports. For claims these start at the corresponding
+  review reasons anywhere in the proof. Use `explain` for the full paths
+  and for revisions of premises.
+- Each item describes the link from `from_id` to `id`, with `change` and
+  an `excerpt` of the latter. A disputed claim has a `current` flag.
+  Inspect the original records with `get` before citing them.
+- Up to eight items appear per context. When `complete` is false, inspect
+  the direct IDs and follow the links in `get`. The limit applies only to
+  previews. A complete preview cannot rule out unrecorded disagreements.
+
+## Browse recent records
+
+Use `timeline` to ask what was recorded most recently. Omit the query to
+browse the namespace or provide a phrase of up to 4096 UTF-8 bytes.
+
+```sh
+"$bin" --store "$store" timeline "ship Friday" --limit 5
+"$bin" --store "$store" timeline "ship Friday" --limit 5 --after RECORD_ID
+```
+
+The equivalent MCP arguments for the first request are
+`{"query":"ship Friday","limit":5}`. Copy a non-null `next_after` into
+`after` with the same filters. Request 1–20 records per page
+(default 5). SQLite FTS5 matches adjacent
+words in order. Punctuation separates words and search operators have no
+special meaning. No embedding model is required.
+
+Hits are observations and current claim versions, newest `recorded_at`
+first, with descending record ID as the tie-breaker. An observation's
+optional `occurred_at` describes the event. Both times use Unix seconds.
+Each matching version gets its own position and shows all current versions
+for that key. The same key can appear more than once.
+
+Use `before` for a strict upper bound on recording time. Every request
+reads the current store. Even with a cutoff, later corrections remain
+visible and superseded claims stay out of the results. Use `history` to
+inspect past versions. See the [retrieval decision](docs/adr/0009-temporal-retrieval.md).
+
 ## Explore a store
 
 Use `discover` to browse keys. The result contains
@@ -192,7 +242,7 @@ corrections to it. The original assessment stays intact.
 
 A new deadline based on the reports can clear the warning. A reminder
 that still cites C keeps it. A dispute between two observations remains
-visible in `get` and `review` without flagging every summary of those reports.
+visible in search, `get` and `review` without flagging every summary of those reports.
 See [disputed claims](docs/adr/0008-disputed-claims.md).
 
 ## Trace the impact of a premise
@@ -254,7 +304,7 @@ runs until stopped unless an idle timeout is supplied.
 
 For a stdio MCP host, use the absolute path to the built binary as the
 command and pass `["--store", "/absolute/private/store", "mcp"]` as arguments.
-All eleven operations are tools. Write arguments match CLI JSON exactly.
+All twelve operations are tools. Write arguments match CLI JSON exactly.
 Keep the same request ID across transports when retrying. No host
 configuration is changed at build time.
 
@@ -262,9 +312,9 @@ For example, call `discover` with `{}` or `{"prefix":"pl","limit":5}`.
 Use the optional `after` field to continue. Call `resolve` with
 `{"key":"plan"}`. Pass `{"id":"..."}` to `get`, `history`, `explain` or `impact`.
 After an upgrade, stop the old foreground owner or allow the background
-owner to exit, then restart the MCP client. While a v0.1.0 owner is
-running, even an upgraded CLI can miss dispute warnings and receive
-`invalid_request` for `impact`.
+owner to exit, then restart the MCP client. Owners before v0.3.0 omit
+search context and reject `timeline` with `invalid_request`. A v0.1.0 owner
+also lacks `impact` and can miss dispute warnings.
 
 The local protocol uses newline-delimited JSON with a 1 MiB frame limit
 and a 10-second client timeout. The owner checks peer credentials. The default encoder
