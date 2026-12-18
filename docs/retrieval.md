@@ -12,6 +12,10 @@ details share an origin. Run it without downloading model files.
 cargo run --locked --release --features e5 --example retrieval -- budget
 ```
 
+The [abstention experiment](retrieval-abstention.md) compares lexical
+coverage and E5 similarity on 76 questions. It measures how many complete
+contexts each filter discards while suppressing unsupported results.
+
 ## Recommendation for v1
 
 Start with **lexical search and bounded traversal** for source lookup on
