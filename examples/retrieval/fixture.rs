@@ -42,7 +42,10 @@ pub fn seed_cases(ns: &mut Namespace<'_>) -> Result<Labels, Box<dyn std::error::
     seed_records(ns, include_str!("cases/records.json"))
 }
 
-fn seed_records(ns: &mut Namespace<'_>, data: &str) -> Result<Labels, Box<dyn std::error::Error>> {
+pub fn seed_records(
+    ns: &mut Namespace<'_>,
+    data: &str,
+) -> Result<Labels, Box<dyn std::error::Error>> {
     let rows: Vec<Seed> = serde_json::from_str(data)?;
     let mut ids: BTreeMap<String, String> = BTreeMap::new();
     let mut labels = Labels::new();

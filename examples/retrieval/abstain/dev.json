@@ -1,0 +1,22 @@
+{
+  "pairs": [
+    {"known":"Marble museum ticket price","unknown":"Marble museum parking price","required":["museum"]},
+    {"known":"When does the rooftop garden open?","unknown":"When does the rooftop garden close?","required":["garden"]},
+    {"known":"Lunar rover payload and range","unknown":"Lunar rover payload and speed","required":["rover-mass","rover-range"]},
+    {"known":"Where do Cobalt laboratory interns enter?","unknown":"Where do Cobalt laboratory contractors enter?","required":["lab"]},
+    {"known":"Violet tea steeping time","unknown":"Violet tea steeping temperature","required":["tea"]},
+    {"known":"What fuel powers the ceramic kiln?","unknown":"What fuel capacity does the ceramic kiln have?","required":["kiln"]},
+    {"known":"Coastal train departure platform","unknown":"Coastal train arrival platform","required":["train"]},
+    {"known":"Alpine tunnel height limit","unknown":"Alpine tunnel width limit","required":["tunnel"]},
+    {"known":"Which day is the harp recital?","unknown":"Which hour is the harp recital?","required":["harp"]},
+    {"known":"Expedition tent sleeping capacity","unknown":"Expedition tent rental cost","required":["tent"]},
+    {"known":"How often is the payroll backup made?","unknown":"How long is the payroll backup kept?","required":["backup"]},
+    {"known":"Kite fair location","unknown":"Kite fair organiser","required":["kite"]},
+    {"known":"Climbing gloves material","unknown":"Climbing gloves sizes","required":["gloves"]},
+    {"known":"Cedar pier permit expiry month","unknown":"Cedar pier permit renewal fee","required":["pier"]},
+    {"known":"Summer camp director and mailbox","unknown":"Summer camp director and phone number","required":["camp-name","camp-mail"]},
+    {"known":"Running sneaker cleaning instructions","unknown":"Running sneaker drying instructions","required":["trainers"]},
+    {"known":"Fig jam sugar and shelf life","unknown":"Fig jam sugar and calorie count","required":["jam","fridge"]}
+  ],
+  "controls": ["Volcano eruption forecast","Satellite launch window","Walnut allergy symptoms","Chess tournament standings"]
+}

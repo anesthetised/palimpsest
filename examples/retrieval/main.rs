@@ -1,4 +1,5 @@
 //! Offline evaluation on a fresh synthetic store. See docs/retrieval.md.
+mod abstain;
 mod fixture;
 mod rank;
 
@@ -125,20 +126,27 @@ impl Metrics {
     }
 }
 
+fn load_e5() -> Result<E5, Box<dyn std::error::Error>> {
+    let path = |name| std::env::var_os(name).map(PathBuf::from).ok_or(name);
+    Ok(E5::load(
+        &path("E5_MODEL")?,
+        &path("E5_TOKENIZER")?,
+        &path("E5_RUNTIME")?,
+    )?)
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let split = std::env::args().nth(1).unwrap_or_else(|| "dev".into());
     if split == "budget" {
         return budget();
     }
-    if !matches!(split.as_str(), "dev" | "held-out") {
-        return Err("select dev, held-out or budget".into());
+    if split == "abstain" {
+        return abstain::run();
     }
-    let path = |name| std::env::var_os(name).map(PathBuf::from).ok_or(name);
-    let model = E5::load(
-        &path("E5_MODEL")?,
-        &path("E5_TOKENIZER")?,
-        &path("E5_RUNTIME")?,
-    )?;
+    if !matches!(split.as_str(), "dev" | "held-out") {
+        return Err("select dev, held-out, budget or abstain".into());
+    }
+    let model = load_e5()?;
     let dir = tempfile::tempdir()?;
     let mut store = Store::open(dir.path(), model)?;
     let space = store.vector_space();

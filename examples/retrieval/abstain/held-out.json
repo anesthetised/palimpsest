@@ -1,0 +1,22 @@
+{
+  "pairs": [
+    {"known":"Juniper bistro lunch menu cost","unknown":"Juniper bistro dinner menu cost","required":["bistro"]},
+    {"known":"When is last entry to the coral aquarium?","unknown":"When is first entry to the coral aquarium?","required":["aquarium"]},
+    {"known":"Freight lift weight and passenger limits","unknown":"Freight lift weight and height limits","required":["lift-mass","lift-people"]},
+    {"known":"Where do Meadow marathon runners collect badges?","unknown":"Where do Meadow marathon volunteers collect badges?","required":["race"]},
+    {"known":"Amber film storage temperature","unknown":"Amber film storage humidity","required":["film"]},
+    {"known":"Atlas printer paper size","unknown":"Atlas printer paper capacity","required":["printer"]},
+    {"known":"What payment methods does the island clinic accept?","unknown":"What reservation methods does the island clinic accept?","required":["clinic"]},
+    {"known":"Copper dome diameter","unknown":"Copper dome height","required":["dome"]},
+    {"known":"What time is the charity auction?","unknown":"What day is the charity auction?","required":["auction"]},
+    {"known":"Safari balloon ride capacity","unknown":"Safari balloon ride duration","required":["balloon"]},
+    {"known":"How long are sensor logs retained?","unknown":"How often are sensor logs uploaded?","required":["logs"]},
+    {"known":"Poetry prize sponsor","unknown":"Poetry prize winner","required":["award"]},
+    {"known":"Sailing jacket colour","unknown":"Sailing jacket lining","required":["jacket"]},
+    {"known":"Orchard barn lease start month","unknown":"Orchard barn lease deposit amount","required":["barn"]},
+    {"known":"Podcast recording room and host","unknown":"Podcast recording room and producer","required":["studio-host","studio-room"]},
+    {"known":"Puppy feeding frequency","unknown":"Puppy walking frequency","required":["pup"]},
+    {"known":"Puffin kayak material and rental cost","unknown":"Puffin kayak material and delivery cost","required":["kayak","rental"]}
+  ],
+  "controls": ["Geothermal drilling depth","Meteor shower peak","Snowboard waxing schedule","Sourdough fermentation duration"]
+}
