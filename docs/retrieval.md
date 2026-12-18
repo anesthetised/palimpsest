@@ -4,6 +4,14 @@ The question is how much current source evidence an agent gets in a small
 context. This experiment runs outside the server on a disposable store.
 It changes no production ranking or model configuration.
 
+The [context budget experiment](retrieval-budget.md) measures how often
+the returned observations cover every requested detail, even when several
+details share an origin. Run it without downloading model files.
+
+```sh
+cargo run --locked --release --features e5 --example retrieval -- budget
+```
+
 ## Recommendation for v1
 
 Start with **lexical search and bounded traversal** for source lookup on
@@ -68,7 +76,11 @@ the same store. Freeze ranking and budgets before evaluating the held-out
 set. New tuning after publication needs fresh evaluation questions.
 
 The [ranking code](../examples/retrieval/rank.rs) sees the question and a
-namespace. The scorer alone uses expected sources and related claim labels.
+namespace. Only the scorer sees the expected sources, facts and related
+claims. Each question maps required details to one or more alternative
+observation IDs in `facts`. The fixture checks that those observations
+exist and their origins match the expected set. Unsupported questions
+have empty `evidence` and `facts`.
 Each strategy gets up to three complete items and 384 bytes of newline-delimited
 JSON, counting IDs, text, review flags and newlines. Oversized candidates
 are skipped. Every search requests ten hits per lane. All strategies pack
@@ -92,12 +104,19 @@ access to conflicting reports and the explanation in normal use.
 - **Evidence** counts distinct required observation origins found per
   question, summed over questions. A second copy cannot earn extra credit.
   Related current claims provide context but earn no source credit.
+- **Facts** counts each required detail once per question if the final
+  context includes at least one labeled observation without a review flag.
+  A single observation can cover several details. Claims earn no fact credit.
+- **Complete** counts answerable questions with every detail present.
+  **Source-only** counts questions where every required origin appeared
+  but at least one detail was missing.
 - **Empty** counts correct empty responses on questions without evidence.
   An empty result on an answerable question misses every required origin.
 - **Hits** counts all packed records. Stale counts flagged records, including
   corrected reports and claims with changed premises. Irrelevant counts
   remaining records outside the labeled sources and related claims. Repeats
-  counts extra copies of a relevant source within a response.
+  counts further reports from the same relevant origin within a response.
+  They may supply complementary details.
 - **Bytes/query** is mean packed size rounded down. **Reads** counts explicit
   `get` calls during packing, including candidates that did not fit. Internal
   database reads and `explain` calls are outside this counter.
@@ -106,4 +125,5 @@ access to conflicting reports and the explanation in normal use.
   from round one. The p50 and p95 use all 36 observations per strategy.
   Exact ordering can vary on ties and with YantrikDB's time-dependent scores.
 - The second table lists every incomplete answer and false positive, with
-  fixture IDs for the returned records. The benchmark never opens user data.
+  missing origins, missing details and fixture IDs for the returned records.
+  The benchmark never opens user data.

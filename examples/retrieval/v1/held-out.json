@@ -1,14 +1,14 @@
 [
-  {"query":"Which entrance should Orchid employees use?","evidence":["gate"]},
-  {"query":"Orchid staff west gate","evidence":["gate"]},
-  {"query":"Where do Orchid guests enter?","evidence":["gate-other"],"related":["guest-plan"]},
-  {"query":"Studio ink storage conditions for temperature and lighting","evidence":["ink","shade"],"related":["paint"]},
-  {"query":"Quelle température pour conserver les pigments ?","evidence":["ink"],"related":["paint"]},
-  {"query":"What channel carries the valley forecast?","evidence":["radio"]},
-  {"query":"Harbour weather channel","evidence":["radio-other"]},
-  {"query":"¿Puedo llevar mi violín en la cabina del avión?","evidence":["violin"],"related":["violin-rule"]},
-  {"query":"How often should I replace harbour lantern batteries?","evidence":["lantern"],"related":["lamp"]},
-  {"query":"Which grain and sweetener go into the hiking cookies?","evidence":["oats","nectar"],"related":["bake"]},
-  {"query":"Orchid parking fees","evidence":[]},
-  {"query":"Submarine maintenance timetable","evidence":[]}
+  {"query":"Which entrance should Orchid employees use?","evidence":["gate"],"facts":{"north turnstile":["gate"]}},
+  {"query":"Orchid staff west gate","evidence":["gate"],"facts":{"north turnstile":["gate"]}},
+  {"query":"Where do Orchid guests enter?","evidence":["gate-other"],"related":["guest-plan"],"facts":{"west gate":["gate-other"]}},
+  {"query":"Studio ink storage conditions for temperature and lighting","evidence":["ink","shade"],"related":["paint"],"facts":{"below 18 C":["ink","ink-copy"],"no daylight":["shade"]}},
+  {"query":"Quelle température pour conserver les pigments ?","evidence":["ink"],"related":["paint"],"facts":{"below 18 C":["ink","ink-copy"]}},
+  {"query":"What channel carries the valley forecast?","evidence":["radio"],"facts":{"channel nine":["radio"]}},
+  {"query":"Harbour weather channel","evidence":["radio-other"],"facts":{"channel seven":["radio-other"]}},
+  {"query":"¿Puedo llevar mi violín en la cabina del avión?","evidence":["violin"],"related":["violin-rule"],"facts":{"rigid case":["violin"],"cabin allowed":["violin"]}},
+  {"query":"How often should I replace harbour lantern batteries?","evidence":["lantern"],"related":["lamp"],"facts":{"seven nights":["lantern"]}},
+  {"query":"Which grain and sweetener go into the hiking cookies?","evidence":["oats","nectar"],"related":["bake"],"facts":{"rolled oats":["oats"],"agave syrup":["nectar"]}},
+  {"query":"Orchid parking fees","evidence":[],"facts":{}},
+  {"query":"Submarine maintenance timetable","evidence":[],"facts":{}}
 ]

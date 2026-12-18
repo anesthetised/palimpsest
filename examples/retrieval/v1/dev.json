@@ -1,14 +1,14 @@
 [
-  {"query":"Where should we unload the Atlas shipment?","evidence":["dock"]},
-  {"query":"Atlas freight Pier 8","evidence":["dock"]},
-  {"query":"Planetarium wristband and last admission time","evidence":["pass","pass-hours"],"related":["pass-rule"]},
-  {"query":"What do I wear to enter the planetarium at night?","evidence":["pass"],"related":["pass-rule"]},
-  {"query":"How do I water the blue fern?","evidence":["fern"]},
-  {"query":"Où répète le groupe de percussion ?","evidence":["drums"],"related":["music"]},
-  {"query":"Where does the choir meet?","evidence":["choir"]},
-  {"query":"Can I submit zip files to the sample archive?","evidence":["vault"],"related":["bundle"]},
-  {"query":"Red courier drone weight and distance limits","evidence":["cargo","range"],"related":["drone"]},
-  {"query":"¿Cuánto peso puede transportar el dron rojo?","evidence":["cargo"],"related":["drone"]},
-  {"query":"Telescope repair warranty","evidence":[]},
-  {"query":"How much is a planetarium ticket?","evidence":[]}
+  {"query":"Where should we unload the Atlas shipment?","evidence":["dock"],"facts":{"Pier 14":["dock"]}},
+  {"query":"Atlas freight Pier 8","evidence":["dock"],"facts":{"Pier 14":["dock"]}},
+  {"query":"Planetarium wristband and last admission time","evidence":["pass","pass-hours"],"related":["pass-rule"],"facts":{"copper wristband":["pass","pass-copy"],"21:30":["pass-hours"]}},
+  {"query":"What do I wear to enter the planetarium at night?","evidence":["pass"],"related":["pass-rule"],"facts":{"copper wristband":["pass","pass-copy"]}},
+  {"query":"How do I water the blue fern?","evidence":["fern"],"facts":{"mist":["fern"],"rainwater":["fern"]}},
+  {"query":"Où répète le groupe de percussion ?","evidence":["drums"],"related":["music"],"facts":{"loft above bakery":["drums"]}},
+  {"query":"Where does the choir meet?","evidence":["choir"],"facts":{"Market Street chapel":["choir"]}},
+  {"query":"Can I submit zip files to the sample archive?","evidence":["vault"],"related":["bundle"],"facts":{"tar only":["vault"]}},
+  {"query":"Red courier drone weight and distance limits","evidence":["cargo","range"],"related":["drone"],"facts":{"2 kg":["cargo"],"6 km":["range"]}},
+  {"query":"¿Cuánto peso puede transportar el dron rojo?","evidence":["cargo"],"related":["drone"],"facts":{"2 kg":["cargo"]}},
+  {"query":"Telescope repair warranty","evidence":[],"facts":{}},
+  {"query":"How much is a planetarium ticket?","evidence":[],"facts":{}}
 ]
