@@ -2,7 +2,8 @@
 pub mod embedding;
 mod store;
 pub use store::{
-    CandidateReason, Dependent, Impact, Namespace, ReviewCandidate, ReviewPage, Store,
+    CandidateReason, Dependent, EvidenceContext, EvidenceItem, Impact, Namespace, ReviewCandidate,
+    ReviewPage, Store,
 };
 
 use schemars::JsonSchema;

@@ -54,6 +54,17 @@ pub struct Recall {
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct Context {
+    /// Exact record IDs, in priority order (1 to 20).
+    #[arg(required = true, num_args = 1..=20)]
+    pub ids: Vec<String>,
+    /// Maximum bytes of compact result JSON. Defaults to 8192, maximum 262144.
+    #[arg(long)]
+    pub max_bytes: Option<usize>,
+}
+
+#[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct Timeline {
     /// A literal phrase in the stored text. Omit to browse recent records.
     pub query: Option<String>,
@@ -123,6 +134,7 @@ pub enum Operation {
     Derive(Derive),
     Revise(Revise),
     Recall(Recall),
+    Context(Context),
     Timeline(Timeline),
     Discover(Discover),
     Review(Review),
@@ -200,6 +212,9 @@ impl Request {
                     claim,
                 },
             ),
+            Operation::Context(arg) => {
+                return Ok(json!(ns.context(&arg.ids, arg.max_bytes.unwrap_or(8192))?));
+            }
             Operation::Recall(arg) => {
                 let page = ns.recall(&arg.query, arg.limit.unwrap_or(5), arg.mode)?;
                 return Ok(json!(page));

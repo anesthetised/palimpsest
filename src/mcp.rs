@@ -78,6 +78,13 @@ impl Server {
     async fn review(&self, Parameters(args): Parameters<Review>) -> CallToolResult {
         self.run(Operation::Review(args)).await
     }
+    /// Read selected IDs together with full sources, corrections, disputes and claim versions.
+    /// Check current and needs_review separately. If complete is false, inspect missing IDs
+    /// with get or retry with fewer IDs. A complete graph may still lack the requested fact.
+    #[tool(annotations(read_only_hint = true))]
+    async fn context(&self, Parameters(args): Parameters<Context>) -> CallToolResult {
+        self.run(Operation::Context(args)).await
+    }
     /// Read one record by ID. For a key use resolve instead. Observations include the
     /// source label (report.origin), attribution and correction links. Claims include revision links.
     #[tool(annotations(read_only_hint = true))]

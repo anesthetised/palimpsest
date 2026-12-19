@@ -139,8 +139,14 @@ Before submitting changes, run the applicable checks:
   code comments, commit messages, issues, and pull requests.
 - Challenge assumptions when evidence warrants it.
 - Make routine implementation decisions independently.
-- Discuss consequential architectural decisions, new runtime
-  dependencies, and changes to memory semantics with the owner.
+- During early development, agents may redesign the architecture and
+  make breaking changes to APIs or the database format with the owner's
+  agreement. Agree on the scope and compatibility impact first. Within
+  that scope, prefer a clean design over preserving obsolete interfaces.
+  Document any required migration or rebuild. Obtain explicit permission
+  before modifying or discarding a user's existing store.
+- Discuss new runtime dependencies and changes to memory semantics
+  with the owner.
 - Record accepted architectural decisions and their trade-offs
   in docs/adr/. Keep routine implementation details out of ADRs.
 
