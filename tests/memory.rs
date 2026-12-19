@@ -819,3 +819,148 @@ fn recall_includes_later_reports_outside_the_ranking_limit() {
         }
     }
 }
+
+#[test]
+fn context_keeps_supersession_separate_from_review_and_objections_from_evidence() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path(), Hashed).unwrap();
+    let mut ns = store.namespace("plan").unwrap();
+    let source = ns.observe(report("a", "Use a bike"), None).unwrap();
+    let old = ns.derive("transport", claim("Cycle", &[&source])).unwrap();
+    let plan = ns.derive("plan", claim("Hire a bike", &[&old])).unwrap();
+    let update = ns.observe(report("b", "Use a van"), None).unwrap();
+    let current = ns
+        .revise(
+            "transport",
+            std::slice::from_ref(&old),
+            claim("Drive", &[&update]),
+        )
+        .unwrap();
+    let dispute = ns
+        .observe_with_links(report("c", "Road closed"), None, Some(&current), None)
+        .unwrap();
+    let correction = ns
+        .observe(report("d", "Only on Mondays"), Some(&dispute))
+        .unwrap();
+    let skip = ns
+        .observe_with_links(report("e", "Related"), None, None, Some(&source))
+        .unwrap();
+    let roots = [plan.clone(), source.clone(), plan.clone()];
+    let page = ns.context(&roots, 8192).unwrap();
+    assert!(page.complete);
+    assert_eq!(page.ids, [plan.clone(), source.clone()]);
+    let items = serde_json::to_value(&page.items).unwrap();
+    let items = items.as_array().unwrap();
+    let item = |id: &str| items.iter().find(|item| item["id"] == id).unwrap();
+    assert_eq!(items.len(), 7);
+    assert_eq!(items[0]["id"], plan);
+    assert_eq!(items[1]["id"], source);
+    assert!(items.iter().all(|row| row["id"] != skip));
+    assert_eq!(item(&old)["current"], false);
+    assert_eq!(item(&old)["needs_review"], false);
+    assert_eq!(item(&plan)["needs_review"], true);
+    assert_eq!(
+        item(&plan)["reasons"][0]["path"],
+        serde_json::json!([plan, old, current])
+    );
+    assert_eq!(item(&current)["current"], true);
+    assert_eq!(item(&current)["needs_review"], true);
+    assert_eq!(item(&current)["origins"], serde_json::json!(["b"]));
+    assert_eq!(item(&current)["contradicts"][0], dispute);
+    assert_eq!(item(&correction)["corrects"][0], dispute);
+    assert_eq!(item(&source)["report"]["reported_by"], "dispatcher");
+    let expected = serde_json::to_vec(&page).unwrap();
+    drop(store);
+    let mut store = Store::open(dir.path(), Hashed).unwrap();
+    let actual = store
+        .namespace("plan")
+        .unwrap()
+        .context(&roots, 8192)
+        .unwrap();
+    assert_eq!(serde_json::to_vec(&actual).unwrap(), expected);
+    assert!(matches!(
+        store.namespace("other").unwrap().context(&roots, 8192),
+        Err(Error::Invalid(_))
+    ));
+}
+
+#[test]
+fn context_bounds_the_serialized_envelope_and_walks_past_oversized_reports() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path(), Hashed).unwrap();
+    let mut ns = store.namespace("quoted \"namespace\"").unwrap();
+    let old = ns
+        .observe(report("ticket", &"🔎\n\"".repeat(300)), None)
+        .unwrap();
+    let next = ns.observe(report("ticket", "Room 2"), Some(&old)).unwrap();
+    let last = ns.observe(report("ticket", "Room 3"), Some(&next)).unwrap();
+    let other = ns
+        .observe_with_links(report("ticket", "Room 4"), None, Some(&last), None)
+        .unwrap();
+    let ids = [old.clone()];
+    let full = ns.context(&ids, 8192).unwrap();
+    let bytes = serde_json::to_vec(&full).unwrap();
+    let on_client: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let len = bytes
+        .len()
+        .max(serde_json::to_vec(&on_client).unwrap().len());
+    assert!(ns.context(&ids, len).unwrap().complete);
+    assert_eq!(full.items.len(), 4);
+    for budget in [len - 1, 2000, 1024, 512, 256] {
+        let partial = ns.context(&ids, budget).unwrap();
+        assert!(!partial.complete && !partial.traversal_limited);
+        assert_eq!(partial.items.len() + partial.over_budget, 4);
+        assert!(serde_json::to_vec(&partial).unwrap().len() <= budget);
+    }
+    let partial = ns.context(&ids, 2000).unwrap();
+    assert_eq!(partial.omitted_ids, ids);
+    let rows = serde_json::to_value(partial.items).unwrap();
+    assert_eq!(rows[0]["corrects"][0], old);
+    assert_eq!(rows[1]["contradicts"][0], other);
+    assert_eq!(ns.context(&[last], 8192).unwrap().items.len(), 4);
+    for budget in [0, 1, 262145] {
+        assert!(matches!(ns.context(&ids, budget), Err(Error::Invalid(_))));
+    }
+    assert!(ns.context(&[], 8192).is_err());
+    assert!(ns.context(&vec![old.clone(); 21], 8192).is_err());
+    assert!(ns.context(&[old, "unknown".into()], 8192).is_err());
+}
+
+#[test]
+fn context_marks_a_bounded_walk_even_when_bytes_remain() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path(), Hashed).unwrap();
+    let mut ns = store.namespace("chain").unwrap();
+    let start = ns.observe(report("start", "zero"), None).unwrap();
+    let mut last = start.clone();
+    for n in 1..=64 {
+        last = ns
+            .observe(report("same", &n.to_string()), Some(&last))
+            .unwrap();
+    }
+    let page = ns.context(&[start], 262144).unwrap();
+    assert!(!page.complete && page.traversal_limited);
+    assert_eq!(page.over_budget, 0);
+    assert_eq!(page.omitted_ids, [last]);
+}
+
+#[test]
+fn context_never_calls_an_unchecked_claim_clean() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path(), Hashed).unwrap();
+    let mut ns = store.namespace("wide").unwrap();
+    let sources: Vec<_> = (0..64)
+        .map(|n| {
+            ns.observe(report("station", &format!("Reading {n}")), None)
+                .unwrap()
+        })
+        .collect();
+    let ids: Vec<_> = sources.iter().map(String::as_str).collect();
+    let all = ns.derive("readings", claim("Summary", &ids)).unwrap();
+    let context = ns
+        .context(&[all.clone(), sources[0].clone()], 8192)
+        .unwrap();
+    assert!(context.traversal_limited && !context.complete);
+    assert_eq!(context.items.len(), 1);
+    assert_eq!(context.omitted_ids, [all]);
+}

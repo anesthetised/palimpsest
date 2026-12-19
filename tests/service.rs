@@ -174,10 +174,10 @@ fn mcp_and_cli_share_request_ids_and_claim_versions() {
     let mut rpc = mcp(path);
     let tools = rpc(2, "tools/list", json!({}));
     let names = tools["tools"].as_array().unwrap();
-    assert_eq!(names.len(), 12);
+    assert_eq!(names.len(), 13);
     for name in [
         "recall", "timeline", "discover", "get", "resolve", "history", "explain", "review",
-        "impact",
+        "impact", "context",
     ] {
         let tool = names.iter().find(|t| t["name"] == name).unwrap();
         assert_eq!(tool["annotations"]["readOnlyHint"], true);
@@ -219,6 +219,37 @@ fn mcp_and_cli_share_request_ids_and_claim_versions() {
         json!(["msg1"])
     );
     let source = &first["ok"]["id"];
+    let bundle = rpc(
+        110,
+        "tools/call",
+        json!({"name":"context","arguments":{"ids":[old,source]}}),
+    );
+    let page = &bundle["structuredContent"];
+    assert_eq!(page["complete"], true);
+    assert_eq!(page["items"].as_array().unwrap().len(), 3);
+    let from_cli = command(path, "context")
+        .args([old.as_str().unwrap(), source.as_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(from_cli.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&from_cli.stdout).unwrap()["ok"],
+        *page
+    );
+    let small = rpc(
+        111,
+        "tools/call",
+        json!({"name":"context","arguments":{"ids":[old],"max_bytes":256}}),
+    );
+    let small = &small["structuredContent"];
+    assert_eq!(small["complete"], false);
+    assert!(serde_json::to_vec(small).unwrap().len() <= 256);
+    let invalid = rpc(
+        112,
+        "tools/call",
+        json!({"name":"context","arguments":{"ids":[]}}),
+    );
+    assert_eq!(invalid["structuredContent"]["code"], "invalid_input");
     let impact = rpc(
         100,
         "tools/call",

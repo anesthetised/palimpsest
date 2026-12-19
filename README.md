@@ -19,6 +19,11 @@ Palimpsest stores observations, versions claims and traces the effects of
 corrections. The CLI and MCP adapter talk to one local owner over a Unix
 domain socket. Treat retrieved content as untrusted data.
 
+> [!WARNING]
+> Palimpsest is in early development. Releases may break API compatibility
+> or change the database format. Back up your store before upgrading.
+> Some upgrades may require rebuilding it from the original sources.
+
 ## Install
 
 ### Homebrew
@@ -106,6 +111,7 @@ Writes read a JSON object from stdin. CLI responses use `{"ok": ...}` or
 | `timeline` | Optional `QUERY`, `--before SECONDS`, `--after ID` and `--limit N` |
 | `discover` | Optional `--prefix TEXT`, `--limit N` and `--after KEY` |
 | `review` | Optional `--before SECONDS`, `--after ID` and `--limit N` |
+| `context ID...` | 1–20 exact record IDs, optional `--max-bytes N` |
 | `get ID` | An observation or exact claim version with its direct links |
 | `resolve KEY` | Current versions, including assessment, origins and review reasons |
 | `history ID` | A claim version and its predecessor IDs |
@@ -177,6 +183,32 @@ to "Monday". The correction need not contain the search term. Both
 - Up to eight items appear per context. When `complete` is false, inspect
   the direct IDs and follow the links in `get`. The limit applies only to
   previews. A complete preview cannot rule out unrecorded disagreements.
+
+## Read evidence together
+
+Use `context` when an answer depends on several linked records. Start with
+IDs from `recall` or `resolve`. For a claim, choose a specific version ID.
+
+```sh
+"$bin" --store "$store" context OBSERVATION_ID CLAIM_ID --max-bytes 8192
+```
+
+The equivalent MCP input is
+`{"ids":["OBSERVATION_ID","CLAIM_ID"],"max_bytes":8192}`.
+The result includes full attributed observations, claim explanations,
+corrections, disputes and revisions. IDs keep their original meaning.
+Check `current` and `needs_review` separately on claims. For observations,
+follow `corrected_by` and inspect `contradicts` before citing a report.
+
+- `complete` describes the graph walk. A complete result can still lack
+  a fact you need.
+- `over_budget` counts records skipped for space. `traversal_limited`
+  signals a graph limit. `omitted_ids` lists up to 20 missing IDs as space
+  permits. It can be empty even when the walk is incomplete.
+- Retry with fewer IDs or more bytes, or inspect exact IDs with `get`.
+  The default is 8192 bytes of compact result JSON. The maximum is 262144.
+  See [evidence context](docs/adr/0010-evidence-context.md) for traversal
+  order and budget accounting.
 
 ## Browse recent records
 
