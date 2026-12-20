@@ -1,6 +1,6 @@
 //! An optional, bounded seed for a new index. The old database is never
 //! opened by YantrikDB, which would run migrations and start recovery.
-use super::{Result, Store, index, lock};
+use super::{OwnerLock, Result, Store, index};
 use crate::Error;
 use crate::embedding::{Embedder, Embedding, Hashed};
 use rustix::process::geteuid;
@@ -39,7 +39,7 @@ impl Passages {
 
 pub(super) struct Source {
     uri: String,
-    _lock: File,
+    _lock: OwnerLock,
 }
 
 pub(super) fn require_new_database(dir: &Path) -> Result<()> {
@@ -74,7 +74,7 @@ impl Source {
             }
         }
         let guard = File::open(dir.join("owner.lock")).map_err(Error::Io)?;
-        lock(&guard)?;
+        let guard = OwnerLock::acquire(guard)?;
         // SQLite immutable mode ignores outstanding WAL and rollback journals.
         // Require a stopped, checkpointed store or a standalone SQLite backup.
         for name in ["memory.db-wal", "memory.db-journal"] {

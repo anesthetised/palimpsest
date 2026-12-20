@@ -52,7 +52,7 @@ pub struct Store {
     db: Arc<YantrikDB>,
     model: Box<dyn Embedder>,
     passages: reuse::Passages,
-    _lock: File,
+    _lock: OwnerLock,
 }
 
 impl Store {
@@ -99,7 +99,7 @@ impl Store {
             .write(true)
             .open(dir.join("owner.lock"))
             .map_err(Error::Io)?;
-        lock(&file)?;
+        let guard = OwnerLock::acquire(file)?;
         if fresh {
             reuse::require_new_database(dir)?;
         }
@@ -114,7 +114,7 @@ impl Store {
             db: Arc::new(db),
             model: Box::new(model),
             passages: Default::default(),
-            _lock: file,
+            _lock: guard,
         })
     }
 
@@ -132,11 +132,33 @@ impl Store {
     }
 }
 
-fn lock(file: &File) -> Result<()> {
-    file.try_lock().map_err(|e| match e {
-        TryLockError::WouldBlock => Error::Busy,
-        TryLockError::Error(e) => Error::Io(e),
-    })
+/// Keep this guard last so the database closes before ownership is released.
+struct OwnerLock {
+    file: File,
+    pid: u32,
+}
+
+impl OwnerLock {
+    fn acquire(file: File) -> Result<Self> {
+        file.try_lock().map_err(|e| match e {
+            TryLockError::WouldBlock => Error::Busy,
+            TryLockError::Error(e) => Error::Io(e),
+        })?;
+        Ok(Self {
+            file,
+            pid: std::process::id(),
+        })
+    }
+}
+
+impl Drop for OwnerLock {
+    fn drop(&mut self) {
+        // A concurrent fork can keep the open file description alive until exec.
+        // Only the acquiring process may release the shared lock explicitly.
+        if self.pid == std::process::id() {
+            let _ = self.file.unlock();
+        }
+    }
 }
 
 pub struct Namespace<'a> {
@@ -735,5 +757,26 @@ impl Namespace<'_> {
             needs_review: !reasons.is_empty(),
             reasons,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::embedding::Hashed;
+
+    #[test]
+    fn a_duplicate_descriptor_cannot_extend_store_ownership() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || Store::open(dir.path(), Hashed);
+        let owner = open().unwrap();
+        // Model the descriptor inherited between fork and exec without a timing race.
+        let inherited = owner._lock.file.try_clone().unwrap();
+        assert!(matches!(open(), Err(Error::Busy)));
+        drop(owner);
+        let next = open().unwrap();
+        drop(inherited);
+        assert!(matches!(open(), Err(Error::Busy)));
+        drop(next);
     }
 }
