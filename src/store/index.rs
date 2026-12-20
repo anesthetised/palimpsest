@@ -41,12 +41,16 @@ fn read_passage(
     if !compatible {
         return Err(Error::Embedding("incompatible stored vector"));
     }
+    decode(space, &blob).map(Some)
+}
+
+pub(super) fn decode(space: Space, blob: &[u8]) -> Result<Embedding> {
     let (chunks, rest) = blob.as_chunks::<4>();
     if !rest.is_empty() {
         return Err(Error::Embedding("invalid stored vector"));
     }
     let values = chunks.iter().map(|b| f32::from_le_bytes(*b)).collect();
-    Embedding::new(space, values).map(Some)
+    Embedding::new(space, values)
 }
 
 impl Namespace<'_> {
@@ -144,7 +148,7 @@ impl Store {
     /// Rebuild all namespaces, including superseded versions. A failed
     /// inference or an interrupted transaction leaves the original space intact.
     pub fn reindex(dir: &Path, model: impl Embedder + 'static) -> Result<usize> {
-        let mut store = Self::acquire(dir, model)?;
+        let mut store = Self::acquire(dir, model, false)?;
         let tag = serde_json::to_string(&store.vector_space()).map_err(Error::Metadata)?;
         let mut conn = store.db.conn();
         let tx = conn.transaction().map_err(DbError::from)?;

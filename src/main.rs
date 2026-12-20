@@ -32,6 +32,10 @@ enum Action {
         #[cfg(feature = "e5")]
         #[arg(long, num_args=3, value_names=["MODEL", "TOKENIZER", "RUNTIME"])]
         e5: Option<Vec<PathBuf>>,
+        /// Reuse matching observation vectors from a stopped store when building a new one.
+        #[cfg(feature = "e5")]
+        #[arg(long, requires = "e5", value_name = "DIRECTORY")]
+        reuse_passages_from: Option<PathBuf>,
     },
     /// Rebuild the passage index across all namespaces with the owner stopped.
     #[cfg(feature = "e5")]
@@ -109,6 +113,15 @@ async fn main() -> ExitCode {
 }
 
 async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
+    // A missing source must stay absent even if both arguments name it.
+    #[cfg(feature = "e5")]
+    if let Action::Serve {
+        reuse_passages_from: Some(source),
+        ..
+    } = &args.action
+    {
+        source.symlink_metadata()?;
+    }
     ipc::private_dir(&args.store)?;
     let client = ipc::Client {
         dir: args.store,
@@ -123,11 +136,16 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         Action::Serve {
             #[cfg(feature = "e5")]
             e5,
+            #[cfg(feature = "e5")]
+            reuse_passages_from,
         } => {
             #[cfg(feature = "e5")]
-            let store = match e5 {
-                Some(paths) => Store::open(&client.dir, load_e5(&paths)?)?,
-                None => Store::open(&client.dir, Hashed)?,
+            let store = match (e5, reuse_passages_from) {
+                (Some(paths), Some(source)) => {
+                    Store::open_reusing_passages(&client.dir, load_e5(&paths)?, &source)?
+                }
+                (Some(paths), None) => Store::open(&client.dir, load_e5(&paths)?)?,
+                (None, _) => Store::open(&client.dir, Hashed)?,
             };
             #[cfg(not(feature = "e5"))]
             let store = Store::open(&client.dir, Hashed)?;

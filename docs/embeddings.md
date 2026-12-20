@@ -60,6 +60,38 @@ the same store path. It loads the model once. Clients auto-start only a
 hashed owner, which cannot open an E5 store. If an E5 owner stops, start
 it again explicitly. No model or runtime download occurs on startup.
 
+## Reuse observation vectors
+
+When rebuilding a disposable index from a separate source of truth, stop
+its owner and wait for a clean shutdown. Use a fresh private destination.
+Supply the same verified E5 artifacts and the old store directory.
+
+```sh
+new_store=$(mktemp -d)
+"$bin" --store "$new_store" serve --e5 "$E5_MODEL" "$E5_TOKENIZER" "$E5_RUNTIME" \
+  --reuse-passages-from "$store"
+```
+
+After `ready`, submit the current observations to the new owner with
+`observe`. Build links with the new IDs. The new store starts empty.
+Each write still requires its own attribution and request ID. A matching
+observation in the same namespace can skip inference, even if its origin
+or links changed. All queries and claims use the encoder as usual.
+
+The source must be a trusted, owner-only directory with existing
+`owner.lock` and `memory.db` files and no pending WAL or rollback journal.
+Startup fails if another owner holds the source lock, the vector space
+differs or the destination already contains a database. The source is
+released before `ready`. The destination may have been initialized if
+startup failed. Use a fresh directory to try passage reuse again.
+
+The owner holds up to 8,192 passage vectors in memory, including possible
+matches that you never submit. With E5 this takes up to 12 MiB of vector
+data plus keys and table overhead. Stop the owner to release the table.
+Restart with just `--e5`. Only submitted observations persist in the
+new index. The old store remains intact. See the
+[reuse decision](adr/0012-passage-reuse.md) for limits and validation.
+
 ## Change encoders
 
 Stop the owner first. Use a disposable store or keep a verified backup.
