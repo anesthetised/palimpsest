@@ -1,13 +1,98 @@
 //! Exactly one vector space per store. A rebuild owns the store exclusively
 //! and closes it before anyone can query the old in-memory index.
-use super::{Result, Store};
-use crate::Error;
+use super::{Namespace, Result, Store, recall::validate_query};
 use crate::embedding::{Embedder, Embedding, Hashed, Role, Space};
+use crate::{Error, RecordScore, ScoreResult};
+use std::collections::HashSet;
 use std::path::Path;
-use yantrikdb::YantrikDbError as DbError;
+use yantrikdb::{YantrikDB, YantrikDbError as DbError};
 
 const SET_SPACE: &str =
     "INSERT OR REPLACE INTO meta(key, value) VALUES ('palimpsest.vector_space', ?1)";
+
+// Ordinary writes carry a generation. Reindexed records also carry the space tag.
+fn read_passage(
+    db: &YantrikDB,
+    space: Space,
+    generation: u64,
+    namespace: &str,
+    id: &str,
+) -> Result<Option<Embedding>> {
+    let conn = db.conn();
+    let row = conn
+        .prepare_cached(
+            "SELECT embedding, COALESCE(embedding_generation, 0) = ?3 AND
+                    (embedding_model IS NULL OR embedding_model =
+                      (SELECT value FROM meta WHERE key = 'palimpsest.vector_space'))
+             FROM memories
+             WHERE namespace = ?1 AND rid = ?2 AND consolidation_status = 'active'",
+        )
+        .map_err(DbError::from)?
+        .query_map((namespace, id, generation), |row| {
+            Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, bool>(1)?))
+        })
+        .map_err(DbError::from)?
+        .next()
+        .transpose()
+        .map_err(DbError::from)?;
+    let Some((blob, compatible)) = row else {
+        return Ok(None);
+    };
+    if !compatible {
+        return Err(Error::Embedding("incompatible stored vector"));
+    }
+    let (chunks, rest) = blob.as_chunks::<4>();
+    if !rest.is_empty() {
+        return Err(Error::Embedding("invalid stored vector"));
+    }
+    let values = chunks.iter().map(|b| f32::from_le_bytes(*b)).collect();
+    Embedding::new(space, values).map(Some)
+}
+
+impl Namespace<'_> {
+    /// Compare exact versions in input order without ranking or reinforcing them.
+    pub fn score(&mut self, query: &str, ids: &[String]) -> Result<ScoreResult> {
+        let query = validate_query(query)?;
+        if !(1..=256).contains(&ids.len()) {
+            return Err(Error::Invalid("expected 1 to 256 record IDs"));
+        }
+        if ids
+            .iter()
+            .any(|id| id.trim().is_empty() || id.len() > 128 || id.contains('\0'))
+        {
+            return Err(Error::Invalid(
+                "expected record IDs of 1 to 128 bytes without NUL",
+            ));
+        }
+        if self.model.space() == Hashed.space() {
+            return Err(Error::Embedding("scoring needs a semantic encoder"));
+        }
+        let generation = self.db.search_generation();
+        let query = Embedding::encode(self.model, Role::Query, query)?;
+        let mut scores = Vec::new();
+        let mut unavailable_ids = Vec::new();
+        let mut seen = HashSet::new();
+        for id in ids {
+            if !seen.insert(id) {
+                continue;
+            }
+            match read_passage(self.db, query.space(), generation, self.name, id)? {
+                Some(passage) => scores.push(RecordScore {
+                    id: id.clone(),
+                    similarity: query.similarity(&passage)?,
+                }),
+                None => unavailable_ids.push(id.clone()),
+            }
+        }
+        Ok(ScoreResult {
+            namespace: self.name.into(),
+            generation,
+            scores,
+            complete: unavailable_ids.is_empty(),
+            unavailable_ids,
+        })
+    }
+}
 
 impl Store {
     pub fn vector_space(&self) -> Space {
@@ -46,25 +131,14 @@ impl Store {
 
     /// Read the stored vector without running inference or exposing other namespaces.
     pub fn passage(&self, namespace: &str, id: &str) -> Result<Embedding> {
-        let conn = self.db.conn();
-        let blob = conn
-            .prepare_cached(
-                "SELECT embedding FROM memories
-                 WHERE namespace = ?1 AND rid = ?2 AND consolidation_status = 'active'",
-            )
-            .map_err(DbError::from)?
-            .query_map([namespace, id], |row| row.get::<_, Vec<u8>>(0))
-            .map_err(DbError::from)?
-            .next()
-            .transpose()
-            .map_err(DbError::from)?
-            .ok_or(Error::Invalid("unknown record in this namespace"))?;
-        let (chunks, rest) = blob.as_chunks::<4>();
-        if !rest.is_empty() {
-            return Err(Error::Embedding("invalid stored vector"));
-        }
-        let values = chunks.iter().map(|b| f32::from_le_bytes(*b)).collect();
-        Embedding::new(self.vector_space(), values)
+        read_passage(
+            &self.db,
+            self.vector_space(),
+            self.db.search_generation(),
+            namespace,
+            id,
+        )?
+        .ok_or(Error::Invalid("unknown record in this namespace"))
     }
 
     /// Rebuild all namespaces, including superseded versions. A failed

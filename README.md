@@ -108,6 +108,7 @@ Writes read a JSON object from stdin. CLI responses use `{"ok": ...}` or
 | `derive` | `request_id`, `key`, `claim` with at least one premise ID |
 | `revise` | Same as derive plus `expected`, the complete array of current claim IDs |
 | `recall` | `QUERY`, optional `--limit N` and `--mode lexical\|semantic` |
+| `score QUERY ID...` | 1–256 exact record IDs, requires a semantic encoder |
 | `timeline` | Optional `QUERY`, `--before SECONDS`, `--after ID` and `--limit N` |
 | `discover` | Optional `--prefix TEXT`, `--limit N` and `--after KEY` |
 | `review` | Optional `--before SECONDS`, `--after ID` and `--limit N` |
@@ -183,6 +184,35 @@ to "Monday". The correction need not contain the search term. Both
 - Up to eight items appear per context. When `complete` is false, inspect
   the direct IDs and follow the links in `get`. The limit applies only to
   previews. A complete preview cannot rule out unrecorded disagreements.
+
+## Compare selected records
+
+Use `score` with an [E5 owner](docs/embeddings.md) when you already know
+which records to compare. For example, compare two versions of a plan
+even if more recent records fill every position in a search result.
+
+```sh
+"$bin" --store "$store" score "When do we ship?" OLD_ID NEW_ID
+```
+
+The equivalent MCP input is
+`{"query":"When do we ship?","ids":["OLD_ID","NEW_ID"]}`.
+Supply a nonblank query of up to 4096 UTF-8 bytes after trimming and
+1–256 nonblank IDs of up to 128 bytes each. Neither may contain NUL.
+Duplicates count toward the input limit.
+
+- `scores` contains one `{id, similarity}` per available ID in order of
+  first appearance. The score is the dot product of normalized vectors.
+  Zero and negative values are included. Other records have no effect.
+- `unavailable_ids` lists missing and out-of-scope IDs together.
+  `complete` is true when every distinct requested ID has a score.
+  Check `namespace` and `generation` before combining batches from the
+  same store. An offline reindex changes the generation.
+- Similarity measures relevance only. Historical versions retain their
+  own scores. Verify current status, corrections and evidence with
+  `get` or `context`. A model-free owner returns `embedding_error`.
+
+See [scoring selected records](docs/adr/0011-selected-record-scoring.md).
 
 ## Read evidence together
 
@@ -336,7 +366,7 @@ runs until stopped unless an idle timeout is supplied.
 
 For a stdio MCP host, use the absolute path to the built binary as the
 command and pass `["--store", "/absolute/private/store", "mcp"]` as arguments.
-All twelve operations are tools. Write arguments match CLI JSON exactly.
+All memory operations are tools. Write arguments match CLI JSON exactly.
 Keep the same request ID across transports when retrying. No host
 configuration is changed at build time.
 
@@ -344,7 +374,8 @@ For example, call `discover` with `{}` or `{"prefix":"pl","limit":5}`.
 Use the optional `after` field to continue. Call `resolve` with
 `{"key":"plan"}`. Pass `{"id":"..."}` to `get`, `history`, `explain` or `impact`.
 After an upgrade, stop the old foreground owner or allow the background
-owner to exit, then restart the MCP client. Owners before v0.3.0 omit
+owner to exit, then restart the MCP client. Owners through v0.3.0 reject
+`score` with `invalid_request`. Owners before v0.3.0 omit
 search context and reject `timeline` with `invalid_request`. A v0.1.0 owner
 also lacks `impact` and can miss dispute warnings.
 

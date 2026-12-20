@@ -174,10 +174,10 @@ fn mcp_and_cli_share_request_ids_and_claim_versions() {
     let mut rpc = mcp(path);
     let tools = rpc(2, "tools/list", json!({}));
     let names = tools["tools"].as_array().unwrap();
-    assert_eq!(names.len(), 13);
+    assert_eq!(names.len(), 14);
     for name in [
         "recall", "timeline", "discover", "get", "resolve", "history", "explain", "review",
-        "impact", "context",
+        "impact", "context", "score",
     ] {
         let tool = names.iter().find(|t| t["name"] == name).unwrap();
         assert_eq!(tool["annotations"]["readOnlyHint"], true);
@@ -359,6 +359,47 @@ fn mcp_and_cli_share_request_ids_and_claim_versions() {
         missing
     );
     assert_eq!(missing["error"]["code"], "invalid_input");
+}
+
+#[test]
+fn score_requires_a_semantic_owner_and_validates_input_before_inference() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let store = dir.path().join("store");
+    let path = store.as_path();
+    let _owner = owner(path);
+    let mut rpc = mcp(path);
+    let mut score = |query: &str, ids: Vec<&str>| {
+        let result = rpc(
+            3,
+            "tools/call",
+            json!({"name":"score","arguments":{"query":query,"ids":ids}}),
+        );
+        assert_eq!(result["isError"], true);
+        result["structuredContent"].clone()
+    };
+    let error = score("deadline", vec!["a"; 256]);
+    assert_eq!(error["code"], "embedding_error");
+    let out = command(path, "score")
+        .args(["deadline", "a", "b"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()["error"],
+        error
+    );
+    for ids in [
+        vec![],
+        vec!["a"; 257],
+        vec![" "],
+        vec!["a\0b"],
+        vec![&"x".repeat(129)],
+    ] {
+        assert_eq!(score("deadline", ids)["code"], "invalid_input");
+    }
+    for query in [" ", "a\0b", &"x".repeat(4097)] {
+        assert_eq!(score(query, vec!["a"])["code"], "invalid_input");
+    }
 }
 
 #[test]

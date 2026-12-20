@@ -60,6 +60,13 @@ impl Server {
     async fn recall(&self, Parameters(args): Parameters<Recall>) -> CallToolResult {
         self.run(Operation::Recall(args)).await
     }
+    /// Compare a query with selected record IDs using a semantic encoder.
+    /// Scores follow input order and measure relevance only. Check complete and
+    /// unavailable_ids for gaps. IDs can refer to historical versions. Verify with get.
+    #[tool(annotations(read_only_hint = true))]
+    async fn score(&self, Parameters(args): Parameters<Score>) -> CallToolResult {
+        self.run(Operation::Score(args)).await
+    }
     /// Browse observations and current claim versions by recording time, newest first.
     /// Optional phrase matches adjacent words. Pass next_after as after with the same filters.
     /// Check context for later corrections and disputes even with a time cutoff.

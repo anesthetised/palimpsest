@@ -192,7 +192,7 @@ fn reindex_recovers_after_process_loss() {
         ),
         Err(Error::Embedding(_))
     ));
-    let mut store = Store::open(path, encoder(1)).unwrap();
+    let mut store = Store::open(path, encoder(2)).unwrap();
     let query = store.embed_query("Friday").unwrap();
     assert!(store.passage("demo", &other).is_err());
     for (name, rid) in [
@@ -205,8 +205,15 @@ fn reindex_recovers_after_process_loss() {
         assert!(passage.similarity(&hashed).is_err());
         assert_eq!(passage.similarity(&query).unwrap(), 0.);
     }
-    // A replay must not require another inference.
     let mut ns = store.namespace("demo").unwrap();
+    // Exactly one inference remains for this entire selection, including an old version.
+    let page = ns
+        .score("Friday", &[old.clone(), id.clone(), new.clone()])
+        .unwrap();
+    assert_eq!(page.generation, 1);
+    assert!(page.complete && page.scores.len() == 3);
+    assert!(page.scores.iter().all(|score| score.similarity == 0.));
+    // A replay must not require another inference.
     assert_eq!(ns.write_once("a", report("Friday")).unwrap(), id);
     assert_eq!(ns.write_once("b", derive()).unwrap(), old);
     assert_eq!(ns.explain(&old).unwrap().claim.premises, [id]);
