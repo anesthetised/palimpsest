@@ -44,10 +44,10 @@ Choose `aarch64-apple-darwin` for Apple Silicon or
 `x86_64-unknown-linux-gnu` for Linux x86-64. Download the matching archive
 and `checksums.txt` from the same [release](https://github.com/anesthetised/palimpsest/releases).
 In an empty directory, verify the checksum before extracting the binary.
-This example uses the Apple Silicon archive for v0.3.0.
+This example uses the Apple Silicon archive for v0.4.0.
 
 ```sh
-archive=palimpsest-v0.3.0-aarch64-apple-darwin.tar.gz
+archive=palimpsest-v0.4.0-aarch64-apple-darwin.tar.gz
 grep -F "  $archive" checksums.txt | shasum -a 256 -c - &&
   tar -xzf "$archive" &&
   ./palimpsest --version
@@ -375,7 +375,7 @@ Use the optional `after` field to continue. Call `resolve` with
 `{"key":"plan"}`. Pass `{"id":"..."}` to `get`, `history`, `explain` or `impact`.
 After an upgrade, stop the old foreground owner or allow the background
 owner to exit, then restart the MCP client. Owners through v0.3.0 reject
-`score` with `invalid_request`. Owners before v0.3.0 omit
+`context` and `score` with `invalid_request`. Owners before v0.3.0 omit
 search context and reject `timeline` with `invalid_request`. A v0.1.0 owner
 also lacks `impact` and can miss dispute warnings.
 
