@@ -2,6 +2,7 @@ mod context;
 mod impact;
 mod index;
 mod recall;
+mod reuse;
 mod review;
 use crate::embedding::{Embedder, Embedding, Role};
 use crate::{Assessment, Basis, Change, Claim, Error, Explanation, Observation, ReviewReason};
@@ -50,21 +51,43 @@ pub struct Store {
     workers: Option<AllWorkerGuards>,
     db: Arc<YantrikDB>,
     model: Box<dyn Embedder>,
+    passages: reuse::Passages,
     _lock: File,
 }
 
 impl Store {
     /// One encoder per owner. All namespaces share the same vector space.
     pub fn open(dir: &Path, model: impl Embedder + 'static) -> Result<Self> {
-        let mut store = Self::acquire(dir, model)?;
+        Self::open_inner(dir, model, None)
+    }
+
+    /// Build a new store with a bounded set of passage vectors from a stopped
+    /// local owner. No source records, identities or links are imported.
+    pub fn open_reusing_passages(
+        dir: &Path,
+        model: impl Embedder + 'static,
+        source: &Path,
+    ) -> Result<Self> {
+        Self::open_inner(dir, model, Some(reuse::Source::lock(source)?))
+    }
+
+    fn open_inner(
+        dir: &Path,
+        model: impl Embedder + 'static,
+        source: Option<reuse::Source>,
+    ) -> Result<Self> {
+        let mut store = Self::acquire(dir, model, source.is_some())?;
         store.check_space()?;
+        if let Some(source) = source {
+            store.passages = source.load(&store)?;
+        }
         // One serialized writer needs one oplog worker and the vector compactor.
         // Offline reindexing uses acquire directly and must stay exclusive.
         store.workers = Some(spawn_all_workers(&store.db, 1));
         Ok(store)
     }
 
-    fn acquire(dir: &Path, model: impl Embedder + 'static) -> Result<Self> {
+    fn acquire(dir: &Path, model: impl Embedder + 'static, fresh: bool) -> Result<Self> {
         let dimensions = model.space().dimensions;
         if dimensions == 0 {
             return Err(Error::Embedding("unsupported vector dimension"));
@@ -76,10 +99,10 @@ impl Store {
             .write(true)
             .open(dir.join("owner.lock"))
             .map_err(Error::Io)?;
-        file.try_lock().map_err(|e| match e {
-            TryLockError::WouldBlock => Error::Busy,
-            TryLockError::Error(e) => Error::Io(e),
-        })?;
+        lock(&file)?;
+        if fresh {
+            reuse::require_new_database(dir)?;
+        }
         let path = dir.join("memory.db");
         let db = YantrikDB::new(
             path.to_str()
@@ -90,6 +113,7 @@ impl Store {
             workers: None,
             db: Arc::new(db),
             model: Box::new(model),
+            passages: Default::default(),
             _lock: file,
         })
     }
@@ -101,15 +125,24 @@ impl Store {
         Ok(Namespace {
             db: &self.db,
             model: self.model.as_mut(),
+            passages: &self.passages,
             name,
             receipt: None,
         })
     }
 }
 
+fn lock(file: &File) -> Result<()> {
+    file.try_lock().map_err(|e| match e {
+        TryLockError::WouldBlock => Error::Busy,
+        TryLockError::Error(e) => Error::Io(e),
+    })
+}
+
 pub struct Namespace<'a> {
     db: &'a YantrikDB,
     model: &'a mut dyn Embedder,
+    passages: &'a reuse::Passages,
     name: &'a str,
     receipt: Option<Receipt<'a>>,
 }
@@ -166,15 +199,22 @@ impl Namespace<'_> {
         if text.trim().is_empty() {
             return Err(Error::Invalid("empty record"));
         }
-        let kind = match meta {
-            Metadata::Observation { .. } => "episodic",
-            Metadata::Claim { .. } => "semantic",
+        let (kind, prior) = match meta {
+            Metadata::Observation { .. } => ("episodic", self.passages.get(self.name, text)),
+            Metadata::Claim { .. } => ("semantic", None),
         };
         let mut json = serde_json::to_value(meta).map_err(Error::Metadata)?;
         if let Some(receipt) = &self.receipt {
             json["palimpsest_request"] = serde_json::to_value(receipt).map_err(Error::Metadata)?;
         }
-        let vector = Embedding::encode(self.model, Role::Passage, text)?;
+        let encoded;
+        let vector = match prior {
+            Some(passage) => passage,
+            None => {
+                encoded = Embedding::encode(self.model, Role::Passage, text)?;
+                &encoded
+            }
+        };
         // Storage ranking defaults are independent of the author's assessment.
         let write = || {
             self.db.record_with_links(
@@ -257,6 +297,7 @@ impl Namespace<'_> {
         let mut writer = Namespace {
             db: self.db,
             model: self.model,
+            passages: self.passages,
             name: self.name,
             receipt: Some(Receipt {
                 id: request_id,

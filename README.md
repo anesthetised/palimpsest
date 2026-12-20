@@ -383,6 +383,9 @@ The local protocol uses newline-delimited JSON with a 1 MiB frame limit
 and a 10-second client timeout. The owner checks peer credentials. The default encoder
 uses 384-dimensional hashed word counts and requires no model files.
 The [optional local E5 encoder](docs/embeddings.md) runs in the owner process.
+For a new index built from local observations, a foreground E5 owner can
+[reuse passage vectors](docs/embeddings.md#reuse-observation-vectors) from
+a stopped store. The caller still supplies every observation and link.
 Compare retrieval strategies with the [offline benchmark](docs/retrieval.md).
 
 ## Design and verification
