@@ -54,6 +54,16 @@ pub struct Recall {
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct Score {
+    /// Natural-language question or search terms.
+    pub query: String,
+    /// Exact record IDs (1 to 256). Duplicates count toward the limit.
+    #[arg(required = true, num_args = 1..=256)]
+    pub ids: Vec<String>,
+}
+
+#[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct Context {
     /// Exact record IDs, in priority order (1 to 20).
     #[arg(required = true, num_args = 1..=20)]
@@ -134,6 +144,7 @@ pub enum Operation {
     Derive(Derive),
     Revise(Revise),
     Recall(Recall),
+    Score(Score),
     Context(Context),
     Timeline(Timeline),
     Discover(Discover),
@@ -219,6 +230,7 @@ impl Request {
                 let page = ns.recall(&arg.query, arg.limit.unwrap_or(5), arg.mode)?;
                 return Ok(json!(page));
             }
+            Operation::Score(arg) => return Ok(json!(ns.score(&arg.query, &arg.ids)?)),
             Operation::Timeline(arg) => {
                 return Ok(json!(ns.timeline(
                     arg.query.as_deref(),

@@ -137,6 +137,23 @@ pub struct RecallPage {
 }
 
 #[derive(Debug, Serialize)]
+pub struct ScoreResult {
+    pub namespace: String,
+    /// The store's vector generation. An offline reindex increments it.
+    pub generation: u64,
+    pub scores: Vec<RecordScore>,
+    pub unavailable_ids: Vec<String>,
+    /// True when every distinct requested ID has a score.
+    pub complete: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RecordScore {
+    pub id: String,
+    pub similarity: f32,
+}
+
+#[derive(Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RecallReason {
     Recent,

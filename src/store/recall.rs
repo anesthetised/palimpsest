@@ -38,7 +38,7 @@ fn lexical_excerpt(snippet: &str) -> String {
         .collect()
 }
 
-fn validate_query(query: &str) -> Result<&str> {
+pub(super) fn validate_query(query: &str) -> Result<&str> {
     let query = query.trim();
     if query.is_empty() || query.len() > 4096 || query.contains('\0') {
         return Err(Error::Invalid(

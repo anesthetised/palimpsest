@@ -68,6 +68,13 @@ fn multilingual_paraphrases_rank_above_unrelated_passages() {
         let negative = q.similarity(other).unwrap();
         eprintln!("relevant {positive:.3}, unrelated {negative:.3}");
         assert!(positive > negative);
+        let selected = store
+            .namespace("demo")
+            .unwrap()
+            .score(query, std::slice::from_ref(id))
+            .unwrap();
+        assert!(selected.complete);
+        assert!((selected.scores[0].similarity - positive).abs() < 1e-6);
         let page = store
             .namespace("demo")
             .unwrap()

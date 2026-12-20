@@ -546,8 +546,7 @@ fn recall_validates_requests_and_keeps_model_free_search_literal() {
     ));
 }
 
-#[test]
-fn semantic_recall_uses_query_role_and_skips_reinforcement() {
+fn semantic_encoder() -> impl palimpsest::embedding::Embedder {
     use palimpsest::embedding::{DIM, Embedder, Role, Space};
     struct Encoder;
     impl Embedder for Encoder {
@@ -564,13 +563,22 @@ fn semantic_recall_uses_query_role_and_skips_reinforcement() {
                 (role, text),
                 (Role::Query, "When is the cutoff?") | (Role::Passage, "Delivery by noon")
             );
-            values[usize::from(!matches)] = 1.;
+            if (role, text) == (Role::Passage, "No deadline") {
+                values[0] = -1.;
+            } else {
+                values[usize::from(!matches)] = 1.;
+            }
             Ok(values)
         }
     }
+    Encoder
+}
 
+#[test]
+fn semantic_recall_uses_query_role_and_skips_reinforcement() {
+    use palimpsest::embedding::DIM;
     let dir = tempfile::tempdir().unwrap();
-    let mut store = Store::open(dir.path(), Encoder).unwrap();
+    let mut store = Store::open(dir.path(), semantic_encoder()).unwrap();
     store
         .namespace("other")
         .unwrap()
@@ -606,6 +614,85 @@ fn semantic_recall_uses_query_role_and_skips_reinforcement() {
         .query_row("SELECT SUM(access_count) FROM memories", [], |r| r.get(0))
         .unwrap();
     assert_eq!(accesses, 0);
+}
+
+#[test]
+fn score_only_compares_exact_versions_and_keeps_nonpositive_matches() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path(), semantic_encoder()).unwrap();
+    let other = store
+        .namespace("other")
+        .unwrap()
+        .observe(report("msg0", "Delivery by noon"), None)
+        .unwrap();
+    let mut ns = store.namespace("one").unwrap();
+    let source = ns.observe(report("msg1", "Weather"), None).unwrap();
+    let old = ns
+        .derive("deadline", claim("No deadline", &[&source]))
+        .unwrap();
+    let new = ns
+        .revise(
+            "deadline",
+            std::slice::from_ref(&old),
+            claim("Delivery by noon", &[&source]),
+        )
+        .unwrap();
+    let query = " When is the cutoff? ";
+    let ids = [
+        old.clone(),
+        other.clone(),
+        new.clone(),
+        old.clone(),
+        "absent".into(),
+        source.clone(),
+        other.clone(),
+    ];
+    let expected = serde_json::json!({
+        "namespace":"one", "generation":0, "complete":false,
+        "scores":[{"id":old,"similarity":-1.0},{"id":new,"similarity":1.0},{"id":source,"similarity":0.0}],
+        "unavailable_ids":[other,"absent"]
+    });
+    for _ in 0..2 {
+        assert_eq!(
+            serde_json::to_value(ns.score(query, &ids).unwrap()).unwrap(),
+            expected
+        );
+        ns.observe(report("msg2", "Delivery by noon"), None)
+            .unwrap();
+    }
+    let full = ns.score(query, &[source.clone(), source]).unwrap();
+    assert!(full.complete && full.unavailable_ids.is_empty());
+    assert_eq!(full.scores.len(), 1);
+    let missing = ns.score(query, &[other]).unwrap();
+    assert!(!missing.complete && missing.scores.is_empty());
+}
+
+#[test]
+fn score_rejects_stale_vectors_even_when_dimensions_match() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path(), semantic_encoder()).unwrap();
+    let id = store
+        .namespace("one")
+        .unwrap()
+        .observe(report("msg1", "Weather"), None)
+        .unwrap();
+    drop(store);
+    let path = dir.path().join("memory.db");
+    for update in [
+        "UPDATE memories SET embedding_generation = 1",
+        "UPDATE memories SET embedding_generation = 0, embedding_model = 'obsolete'",
+    ] {
+        let db =
+            yantrikdb::YantrikDB::new(path.to_str().unwrap(), palimpsest::embedding::DIM).unwrap();
+        db.conn().execute(update, []).unwrap();
+        drop(db);
+        let mut store = Store::open(dir.path(), semantic_encoder()).unwrap();
+        let mut ns = store.namespace("one").unwrap();
+        assert!(matches!(
+            ns.score("Weather", std::slice::from_ref(&id)),
+            Err(Error::Embedding(_))
+        ));
+    }
 }
 
 #[test]

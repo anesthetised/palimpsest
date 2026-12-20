@@ -53,6 +53,8 @@ enum Action {
     Revise,
     /// Find observations and current claims by natural-language query.
     Recall(command::Recall),
+    /// Compare a query to selected record IDs using a semantic encoder.
+    Score(command::Score),
     /// Collect attributed evidence, corrections, disagreements and versions for selected IDs.
     Context(command::Context),
     /// Browse recent observations and current claims, optionally matching a phrase.
@@ -153,6 +155,7 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         Action::Derive => Operation::Derive(input()?),
         Action::Revise => Operation::Revise(input()?),
         Action::Recall(args) => Operation::Recall(args),
+        Action::Score(args) => Operation::Score(args),
         Action::Context(args) => Operation::Context(args),
         Action::Timeline(args) => Operation::Timeline(args),
         Action::Discover(args) => Operation::Discover(args),
