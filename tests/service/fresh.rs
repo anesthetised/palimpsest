@@ -126,21 +126,25 @@ fn run_twice(mut read: impl FnMut(&Path, &str)) {
     assert_eq!(snapshot(), before);
 }
 
+fn tools(path: &Path) -> impl FnMut(&str, Value) -> Value {
+    let mut rpc = mcp(path);
+    let mut seq = 1;
+    move |name, arguments| {
+        seq += 1;
+        let response = rpc(
+            seq,
+            "tools/call",
+            json!({"name":name, "arguments":arguments}),
+        );
+        assert_ne!(response["isError"], true, "{response}");
+        response["structuredContent"].clone()
+    }
+}
+
 #[test]
 fn fresh_session_follows_evidence_across_restart() {
     run_twice(|path, question| {
-        let mut rpc = mcp(path);
-        let mut seq = 1;
-        let mut call = |name: &str, arguments: Value| {
-            seq += 1;
-            let response = rpc(
-                seq,
-                "tools/call",
-                json!({"name":name, "arguments":arguments}),
-            );
-            assert_ne!(response["isError"], true, "{response}");
-            response["structuredContent"].clone()
-        };
+        let mut call = tools(path);
         let page = call("recall", json!({"query":question}));
         let hit = page["hits"]
             .as_array()
@@ -200,6 +204,125 @@ fn fresh_session_follows_evidence_across_restart() {
         assert_eq!(reports[1]["corrects"], json!([reports[2]["id"]]));
         assert_eq!(reports[2]["corrected_by"], json!([reports[1]["id"]]));
     });
+}
+
+// Only the assertions can see IDs from an earlier session. The client
+// rediscovers the reports and decisions from the question on each restart.
+#[test]
+fn correction_reaches_only_the_affected_decision_across_sessions() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let path = &dir.path().join("store");
+    let (staff, guests) = {
+        let _owner = owner(path);
+        let mut call = tools(path);
+        let mut record = |group: &str, origin: &str| {
+            let source = call(
+                "observe",
+                json!({
+                    "request_id":format!("report-{group}"),
+                    "report":{"origin":origin, "reported_by":"venue manager",
+                        "text":format!("Orchid {group} enter through the west gate.")}
+                }),
+            );
+            let plan = call(
+                "derive",
+                json!({
+                    "request_id":format!("route-{group}"), "key":format!("orchid.{group}"),
+                    "claim":{"author":"desk", "assessment":"unassessed", "premises":[source["id"]],
+                        "text":format!("Send Orchid {group} to the west gate.")}
+                }),
+            );
+            plan["id"].clone()
+        };
+        (record("staff", "gate-17"), record("guests", "gate-18"))
+    };
+
+    let revised = {
+        let _owner = owner(path);
+        let mut call = tools(path);
+        let results = call("recall", json!({"query":"Orchid staff"}));
+        let original = results["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|hit| hit["origin"] == "gate-17")
+            .unwrap();
+        let source = &original["id"];
+        let correction = call(
+            "observe",
+            json!({
+                "request_id":"fix", "correction":source,
+                "report":{"origin":"gate-23", "reported_by":"venue manager",
+                    "text":"I gave you the wrong entrance for the crew. Use the north turnstile."}
+            }),
+        );
+        let impact = call("impact", json!({"id":source}));
+        assert_eq!(impact["complete"], true);
+        let [affected] = impact["dependents"].as_array().unwrap().as_slice() else {
+            panic!("expected only the staff decision to depend on this report")
+        };
+        assert_eq!(affected["id"], staff);
+        let key = &affected["key"];
+        let versions = call("resolve", json!({"key":key}));
+        let [old] = versions["versions"].as_array().unwrap().as_slice() else {
+            panic!("expected one current staff decision")
+        };
+        assert_eq!(old["needs_review"], true);
+        assert_eq!(
+            old["reasons"][0]["path"],
+            json!([staff, source, correction["id"]])
+        );
+        let updated = call(
+            "revise",
+            json!({
+                "request_id":"reroute", "key":key, "expected":[old["id"]],
+                "claim":{"author":"desk", "assessment":"unassessed", "premises":[correction["id"]],
+                    "text":"Send Orchid staff to the north turnstile."}
+            }),
+        );
+        updated["id"].clone()
+    };
+
+    let _owner = owner(path);
+    let mut call = tools(path);
+    let hits = call(
+        "recall",
+        json!({"query":"Where should I direct Orchid staff and guests?"}),
+    );
+    let ids: Vec<_> = hits["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|hit| hit["versions"].as_array())
+        .flatten()
+        .map(|v| v["id"].clone())
+        .collect();
+    assert_eq!(ids.len(), 2);
+    assert!(ids.contains(&revised) && ids.contains(&guests));
+    let evidence = call("context", json!({"ids":ids}));
+    assert_eq!(evidence["complete"], true);
+    let items = evidence["items"].as_array().unwrap();
+    let record = |id: &Value| items.iter().find(|item| item["id"] == *id).unwrap();
+    for (id, current, origin, entrance) in [
+        (&staff, false, "gate-17", "west gate"),
+        (&revised, true, "gate-23", "north turnstile"),
+        (&guests, true, "gate-18", "west gate"),
+    ] {
+        let plan = record(id);
+        assert_eq!(plan["current"], current);
+        assert_eq!(plan["needs_review"], !current);
+        assert_eq!(plan["origins"], json!([origin]));
+        assert!(plan["claim"]["text"].as_str().unwrap().contains(entrance));
+        let report = &record(&plan["claim"]["premises"][0])["report"];
+        assert_eq!(report["origin"], origin);
+        assert_eq!(report["reported_by"], "venue manager");
+    }
+    assert_eq!(record(&revised)["supersedes"], json!([staff]));
+    let premise = |id: &Value| &record(id)["claim"]["premises"][0];
+    assert_eq!(
+        record(premise(&revised))["corrects"],
+        json!([premise(&staff)])
+    );
 }
 
 #[test]
