@@ -40,9 +40,17 @@ Set `bin=palimpsest` and start the [example](#try-it-locally) at `store=`.
 
 ### Release archives
 
-Choose `aarch64-apple-darwin` for Apple Silicon or
-`x86_64-unknown-linux-gnu` for Linux x86-64. Download the matching archive
-and `checksums.txt` from the same [release](https://github.com/anesthetised/palimpsest/releases).
+Choose the archive matching your system.
+
+| System | Archive target |
+| --- | --- |
+| macOS, Apple Silicon | `aarch64-apple-darwin` |
+| macOS, Intel (amd64) | `x86_64-apple-darwin` |
+| Linux, x86-64 (amd64) | `x86_64-unknown-linux-gnu` |
+
+Intel Mac archives are planned for the release after v0.4.0.
+Download the matching archive and `checksums.txt` from the same
+[release](https://github.com/anesthetised/palimpsest/releases).
 In an empty directory, verify the checksum before extracting the binary.
 This example uses the Apple Silicon archive for v0.4.0.
 
