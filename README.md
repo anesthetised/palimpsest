@@ -48,14 +48,13 @@ Choose the archive matching your system.
 | macOS, Intel (amd64) | `x86_64-apple-darwin` |
 | Linux, x86-64 (amd64) | `x86_64-unknown-linux-gnu` |
 
-Intel Mac archives are planned for the release after v0.4.0.
 Download the matching archive and `checksums.txt` from the same
 [release](https://github.com/anesthetised/palimpsest/releases).
 In an empty directory, verify the checksum before extracting the binary.
-This example uses the Apple Silicon archive for v0.4.0.
+This example uses the Apple Silicon archive for v0.5.0.
 
 ```sh
-archive=palimpsest-v0.4.0-aarch64-apple-darwin.tar.gz
+archive=palimpsest-v0.5.0-aarch64-apple-darwin.tar.gz
 grep -F "  $archive" checksums.txt | shasum -a 256 -c - &&
   tar -xzf "$archive" &&
   ./palimpsest --version
@@ -72,17 +71,17 @@ agent through saving decisions, following corrections and checking what
 still holds in a later session. It works with the [standard MCP server](#local-service-and-mcp)
 and a model-free store.
 
-The v0.4.0 binary predates `palimpsest skill`. For that version, copy
-[skills/palimpsest](skills/palimpsest) from this checkout into your
-host's skills directory.
-
-On newer builds, run `palimpsest skill` to review the bundled Markdown,
+Starting with v0.5.0, run `palimpsest skill` to review the bundled Markdown,
 including its YAML header. The command writes only to stdout and ignores
-`--store`. To save the file, run this in your host's skills directory.
+`--store`. With Palimpsest on your `PATH`, run this in your host's skills
+directory to save a copy.
 
 ```sh
 mkdir palimpsest && palimpsest skill > palimpsest/SKILL.md
 ```
+
+For v0.4.0, copy [skills/palimpsest](skills/palimpsest) from this checkout
+into your host's skills directory.
 
 Connect the host to `palimpsest --store /absolute/private/store mcp` and
 enable the skill. For hosts without skill support, use the Markdown
