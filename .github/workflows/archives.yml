@@ -10,6 +10,7 @@ on:
       - Cargo.lock
       - scripts/notices.py
       - scripts/package.sh
+      - skills/palimpsest/SKILL.md
       - scripts/palimpsest.rb.in
       - scripts/bundle.sh
       - cliff.toml

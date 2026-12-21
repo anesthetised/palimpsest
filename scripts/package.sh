@@ -26,6 +26,7 @@ if [[ -n "$arch" && "$(lipo -archs "$work/palimpsest")" != "$arch" ]]; then
     exit 1
 fi
 test "$("$work/palimpsest" --version)" = "$version"
+"$work/palimpsest" skill | cmp - skills/palimpsest/SKILL.md
 "$work/palimpsest" --store "$work/store" init
 "$work/palimpsest" --store "$work/store" reindex --hashed
 mv "$work/$name.tar.gz" target/archives/
