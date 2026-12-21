@@ -1,13 +1,32 @@
 #!/usr/bin/env bash
-# Combine the two native builds from one commit. Never tag or publish.
+# Combine native builds from one commit. Never tag or publish.
 set -euo pipefail
+
+preview=false
+if [[ $# -eq 1 && "$1" == --preview ]]; then
+    preview=true
+elif [[ $# -ne 0 ]]; then
+    echo "Usage: scripts/bundle.sh [--preview]" >&2
+    exit 1
+fi
 
 version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Expected a stable version" >&2; exit 1; }
 tag="v$version"
-archives=("palimpsest-$tag-aarch64-apple-darwin.tar.gz" "palimpsest-$tag-x86_64-unknown-linux-gnu.tar.gz")
-if [[ -e "target/bundle-$tag" ]]; then
-    echo "Bundle already exists for $tag" >&2
+archives=(
+    "palimpsest-$tag-aarch64-apple-darwin.tar.gz"
+    "palimpsest-$tag-x86_64-apple-darwin.tar.gz"
+    "palimpsest-$tag-x86_64-unknown-linux-gnu.tar.gz"
+)
+dest="target/bundle-$tag"
+if [[ "$preview" == true ]]; then
+    dest="target/bundle-preview-$tag"
+elif git show-ref --verify --quiet "refs/tags/$tag"; then
+    echo "Release tag $tag already exists" >&2
+    exit 1
+fi
+if [[ -e "$dest" ]]; then
+    echo "Bundle already exists at $dest" >&2
     exit 1
 fi
 work=$(mktemp -d target/bundle.XXXXXXXX)
@@ -37,13 +56,13 @@ if [[ "$tag" == v0.1.0 ]]; then
     cp docs/releases/v0.1.0.md "$work/notes.md"
 else
     previous=$(git tag --merged HEAD --sort=-version:refname | awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/ { if (!seen++) print }')
-    if [[ -z "$previous" || "$previous" == "$tag" ]]; then
+    if [[ -z "$previous" ]]; then
         echo "Expected a previous release tag and an untagged candidate" >&2
         exit 1
     fi
     git-cliff --config cliff.toml "$previous..HEAD" --strip all --output "$work/changes.md"
     test -s "$work/changes.md"
-    if [[ -f "docs/releases/$tag.md" ]]; then
+    if [[ "$previous" != "$tag" && -f "docs/releases/$tag.md" ]]; then
         cat "docs/releases/$tag.md" > "$work/notes.md"
         echo >> "$work/notes.md"
     fi
@@ -52,4 +71,4 @@ else
 fi
 test -s "$work/notes.md"
 git rev-parse HEAD > "$work/commit.txt"
-mv "$work" "target/bundle-$tag"
+mv "$work" "$dest"
