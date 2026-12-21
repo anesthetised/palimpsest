@@ -72,16 +72,22 @@ agent through saving decisions, following corrections and checking what
 still holds in a later session. It works with the [standard MCP server](#local-service-and-mcp)
 and a model-free store.
 
-1. Connect the host to `palimpsest --store /absolute/private/store mcp`.
-2. From this checkout or its source archive, copy the `skills/palimpsest`
-   directory into your host's skills directory. The folder contains one
-   file, `SKILL.md`. Review it before enabling it. For a host without skill
-   support, supply the Markdown body as project instructions.
-3. Use a disposable store to [try a three-session handoff](docs/skill-evaluation.md).
-   The protocol test runs offline. The separate agent exercise checks
-   which facts the agent chooses to record, revise and share.
+The v0.4.0 binary predates `palimpsest skill`. For that version, copy
+[skills/palimpsest](skills/palimpsest) from this checkout into your
+host's skills directory.
 
-Installing the binary alone does not configure a host or enable the skill.
+On newer builds, run `palimpsest skill` to review the bundled Markdown,
+including its YAML header. The command writes only to stdout and ignores
+`--store`. To save the file, run this in your host's skills directory.
+
+```sh
+mkdir palimpsest && palimpsest skill > palimpsest/SKILL.md
+```
+
+Connect the host to `palimpsest --store /absolute/private/store mcp` and
+enable the skill. For hosts without skill support, use the Markdown
+body as project instructions. Use a disposable store to
+[try a three-session handoff](docs/skill-evaluation.md).
 
 ## Try it locally
 
@@ -119,13 +125,14 @@ JSON
 
 ## Commands
 
-Use `--store PATH` before the command. The directory must belong to the
-current user and deny access to group and others. Keep the path short enough
-for a Unix socket named `owner.sock`. A new directory is created with mode
-0700 if its parent exists. Use `--namespace NAME` to select a logical scope
+Pass `--store PATH` before every command except [`skill`](#agent-skill).
+The directory must belong to the current user and deny access to group
+and others. Keep the path short enough for a Unix socket named `owner.sock`.
+A new directory is created with mode 0700 if its parent exists.
+Use `--namespace NAME` to select a logical scope
 (default `default`). Namespaces share an owner and are not an access boundary.
 
-Writes read a JSON object from stdin. CLI responses use `{"ok": ...}` or
+Writes read a JSON object from stdin. Memory operations return `{"ok": ...}` or
 `{"error": ...}`. Rejected commands exit with a nonzero status.
 
 | Command | Input |

@@ -50,8 +50,10 @@ before publishing a new version. Keep existing tags and archives intact.
 
 Run `scripts/package.sh` from the repository root on Apple Silicon, Intel macOS or
 Linux x86-64 with stable Rust and Python 3.11+. It builds with the lockfile and the E5
-feature, then extracts the archive, checks the version, initializes a
-temporary store and rebuilds the empty index without model files.
+feature, then extracts the archive and checks the version. The extracted
+binary must reproduce `skills/palimpsest/SKILL.md` byte for byte before
+the script initializes a temporary store and rebuilds the empty index
+without model files.
 Each archive in `target/archives/` contains `palimpsest`, `LICENSE` and `NOTICE`.
 Optional [semantic search](embeddings.md) requires an ONNX Runtime library
 matching the executable architecture. The offline checks do not load it.

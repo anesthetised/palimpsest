@@ -2,27 +2,43 @@ mod command;
 mod ipc;
 mod mcp;
 
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand, error::ErrorKind};
 use command::{ById, Operation, Reply, Resolve};
 use palimpsest::{Store, embedding::Hashed};
-use std::{io::Read, path::PathBuf, process::ExitCode, time::Duration};
+use std::{
+    io::{Read, Write},
+    path::PathBuf,
+    process::ExitCode,
+    time::Duration,
+};
 
 #[derive(Parser)]
 #[command(version, about = "Local, versioned memory for agents")]
 struct Args {
-    /// Private directory for the store and owner socket.
+    /// Private directory for the store and owner socket (required except for skill).
     #[arg(long)]
-    store: PathBuf,
+    store: Option<PathBuf>,
     #[arg(long, default_value = "default")]
     namespace: String,
     /// Idle lifetime of the owner if started here (auto-start defaults to 300 seconds).
     #[arg(long, global=true, value_parser=clap::value_parser!(u64).range(1..=86400))]
     idle_seconds: Option<u64>,
     #[command(subcommand)]
-    action: Action,
+    command: Command,
 }
 
 #[derive(Subcommand)]
+enum Command {
+    #[command(flatten)]
+    Store(Action),
+    /// Print the bundled SKILL.md to stdout without accessing a store.
+    Skill,
+}
+
+const STORE_HINT: &str = "Pass --store <STORE> before the command.";
+
+#[derive(Subcommand)]
+#[command(mut_subcommands = |cmd| cmd.after_help(STORE_HINT))]
 enum Action {
     /// Create a private store directory and initialize the database.
     Init,
@@ -113,22 +129,34 @@ async fn main() -> ExitCode {
 }
 
 async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
+    let action = match args.command {
+        Command::Skill => {
+            std::io::stdout().write_all(include_bytes!("../skills/palimpsest/SKILL.md"))?;
+            return Ok(());
+        }
+        Command::Store(action) => action,
+    };
+    let Some(dir) = args.store else {
+        Args::command()
+            .error(ErrorKind::MissingRequiredArgument, STORE_HINT)
+            .exit();
+    };
     // A missing source must stay absent even if both arguments name it.
     #[cfg(feature = "e5")]
     if let Action::Serve {
         reuse_passages_from: Some(source),
         ..
-    } = &args.action
+    } = &action
     {
         source.symlink_metadata()?;
     }
-    ipc::private_dir(&args.store)?;
+    ipc::private_dir(&dir)?;
     let client = ipc::Client {
-        dir: args.store,
+        dir,
         namespace: args.namespace,
         idle_seconds: args.idle_seconds.unwrap_or(300),
     };
-    let op = match args.action {
+    let op = match action {
         Action::Init => {
             Store::open(&client.dir, Hashed)?;
             return Ok(());
