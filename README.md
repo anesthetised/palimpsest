@@ -57,6 +57,24 @@ The macOS build has no Developer ID signature or notarization. The archives
 include E5 support. Model files and ONNX Runtime are optional and separate.
 Use `bin=./palimpsest` and start the example below at `store=`.
 
+## Agent skill
+
+The optional [Palimpsest skill](skills/palimpsest/SKILL.md) guides an
+agent through saving decisions, following corrections and checking what
+still holds in a later session. It works with the [standard MCP server](#local-service-and-mcp)
+and a model-free store.
+
+1. Connect the host to `palimpsest --store /absolute/private/store mcp`.
+2. From this checkout or its source archive, copy the `skills/palimpsest`
+   directory into your host's skills directory. The folder contains one
+   file, `SKILL.md`. Review it before enabling it. For a host without skill
+   support, supply the Markdown body as project instructions.
+3. Use a disposable store to [try a three-session handoff](docs/skill-evaluation.md).
+   The protocol test runs offline. The separate agent exercise checks
+   which facts the agent chooses to record, revise and share.
+
+Installing the binary alone does not configure a host or enable the skill.
+
 ## Try it locally
 
 Use stable Rust on macOS or Linux. The build pins [YantrikDB 0.30.0](https://crates.io/crates/yantrikdb/0.30.0)
