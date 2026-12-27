@@ -24,7 +24,7 @@ newline-delimited JSON in this order.
 
 1. The client sends only `{"protocol":1}`.
 2. The owner replies with its revision and build release, for example
-   `{"protocol":1,"release":"0.5.0"}`. The release is diagnostic. The
+   `{"protocol":1,"release":"0.6.0"}`. The release is diagnostic. The
    greeting objects use exactly the fields shown. The revision is an
    unsigned 32-bit integer. The release contains 1–128 ASCII letters,
    digits or characters from `.-+`.
