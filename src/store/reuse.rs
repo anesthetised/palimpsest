@@ -38,7 +38,7 @@ impl Passages {
 }
 
 pub(super) struct Source {
-    uri: String,
+    pub(super) uri: String,
     _lock: OwnerLock,
 }
 

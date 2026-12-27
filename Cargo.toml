@@ -15,7 +15,7 @@ sha2 = { version = "0.10", optional = true }
 blake3 = "1"
 clap = { version = "4.6", features = ["derive"] }
 rmcp = { version = "3.14", default-features = false, features = ["server", "macros", "transport-io"] }
-rustix = { version = "1", features = ["process"] }
+rustix = { version = "1", features = ["fs", "process"] }
 schemars = "1"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "time"] }
 serde = { version = "1", features = ["derive"] }
