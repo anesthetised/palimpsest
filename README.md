@@ -52,10 +52,10 @@ Choose the archive matching your system.
 Download the matching archive and `checksums.txt` from the same
 [release](https://github.com/anesthetised/palimpsest/releases).
 In an empty directory, verify the checksum before extracting the binary.
-This example uses the Apple Silicon archive for v0.5.0.
+This example uses the Apple Silicon archive for v0.6.0.
 
 ```sh
-archive=palimpsest-v0.5.0-aarch64-apple-darwin.tar.gz
+archive=palimpsest-v0.6.0-aarch64-apple-darwin.tar.gz
 grep -F "  $archive" checksums.txt | shasum -a 256 -c - &&
   tar -xzf "$archive" &&
   ./palimpsest --version
@@ -432,7 +432,7 @@ Compare retrieval strategies with the [offline benchmark](docs/retrieval.md).
 
 ## Move a stopped store
 
-The development build includes two offline commands. Stop the owner cleanly
+Starting with v0.6.0, use `export` and `restore` offline. Stop the owner cleanly
 and choose new paths under a trusted local directory. Both commands cover
 **all namespaces** and print the number of records on success.
 
@@ -440,6 +440,11 @@ and choose new paths under a trusted local directory. Both commands cover
 palimpsest --store ./original export ./memory.snapshot
 palimpsest --store ./restored restore ./memory.snapshot
 ```
+
+If export reports that the source needs a checkpoint, pause all clients.
+Run `palimpsest --store ./original serve --idle-seconds 1` with the original
+encoder options and let it exit on its own. Retry the export. Never delete
+the database journal or WAL to force a snapshot.
 
 The archive contains private text and write receipts in plaintext. Keep it
 outside the source store. Its checksum detects accidental damage. Restore
