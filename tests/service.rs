@@ -1,9 +1,11 @@
+mod common;
 #[path = "service/fresh.rs"]
 mod fresh;
+#[path = "service/protocol.rs"]
+mod protocol;
 
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -93,7 +95,7 @@ fn disconnected_client_can_recover_after_owner_crash() {
     let first = owner(path);
     let source = cli(path, "observe", &report());
     let body = claim(&source["ok"]["id"]);
-    let mut socket = UnixStream::connect(path.join("owner.sock")).unwrap();
+    let mut socket = common::connect(path);
     writeln!(
         socket,
         "{}",
@@ -102,9 +104,6 @@ fn disconnected_client_can_recover_after_owner_crash() {
     .unwrap();
     // Wait for the first byte so the write has committed, then lose the
     // entire useful response (including the ID) before the client sees it.
-    socket
-        .set_read_timeout(Some(std::time::Duration::from_secs(10)))
-        .unwrap();
     let mut prefix = [0; 1];
     socket.read_exact(&mut prefix).unwrap();
     assert_eq!(prefix, b"{"[..]);

@@ -1,3 +1,6 @@
+#[cfg(feature = "e5")]
+mod common;
+
 use palimpsest::embedding::{DIM, Embedder, Hashed, Role, Space};
 use palimpsest::{Assessment, Claim, Error, Observation, Record, Store, Write};
 use std::fs;
@@ -312,7 +315,6 @@ fn cli_requires_an_explicit_e5_owner() {
 fn cli_releases_source_before_ready_and_rebuilds_an_e5_store() {
     use palimpsest::embedding::E5;
     use std::io::{BufRead, BufReader, Write};
-    use std::os::unix::net::UnixStream;
     use std::path::PathBuf;
     use std::process::{Command, Stdio};
 
@@ -349,7 +351,7 @@ fn cli_releases_source_before_ready_and_rebuilds_an_e5_store() {
         .try_lock()
         .unwrap();
     old.close().unwrap();
-    let mut socket = UnixStream::connect(new.path().join("owner.sock")).unwrap();
+    let mut socket = common::connect(new.path());
     let request = serde_json::json!({"namespace":"demo","operation":{"op":"observe",
         "args":{"request_id":"replay","report":report("Friday")}}});
     writeln!(socket, "{request}").unwrap();

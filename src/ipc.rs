@@ -1,6 +1,7 @@
 use crate::command::{Reply, Request};
 use palimpsest::Store;
 use rustix::process::geteuid;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
     fs::{self, DirBuilder},
@@ -21,6 +22,41 @@ use tokio::{
 
 const MAX: usize = 1024 * 1024;
 const WAIT: Duration = Duration::from_secs(10);
+
+// Each revision guarantees the full operation set and its semantics (ADR 0013).
+const PROTOCOL: u32 = 1;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClientHello {
+    protocol: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OwnerHello {
+    protocol: u32,
+    release: String,
+}
+
+fn parse_hello<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> Option<T> {
+    // Serde also accepts positional arrays for structs. Require a JSON object.
+    if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
+        return None;
+    }
+    serde_json::from_slice(bytes).ok()
+}
+
+fn incompatible_owner(client: Option<u32>, owner: Option<&OwnerHello>) -> Reply {
+    Reply::Error(json!({
+        "code": "incompatible_owner",
+        "message": "Could not agree on a local protocol. Stop the foreground owner or let the \
+                    background owner exit. Restart the owner and any MCP clients with the same binary.",
+        "client_protocol": client,
+        "owner_protocol": owner.map(|o| o.protocol),
+        "owner_release": owner.map(|o| &o.release),
+    }))
+}
 
 pub fn private_dir(path: &Path) -> io::Result<()> {
     match DirBuilder::new().mode(0o700).create(path) {
@@ -45,9 +81,16 @@ fn verified(stream: UnixStream) -> io::Result<UnixStream> {
     Ok(stream)
 }
 
-async fn read_frame(stream: &mut UnixStream) -> io::Result<Vec<u8>> {
+fn frame(value: &impl Serialize) -> io::Result<Vec<u8>> {
+    let mut bytes = serde_json::to_vec(value)?;
+    bytes.push(b'\n');
+    Ok(bytes)
+}
+
+async fn read_frame(stream: &mut BufReader<UnixStream>) -> io::Result<Vec<u8>> {
     let mut frame = Vec::new();
-    BufReader::new(stream.take((MAX + 1) as u64))
+    stream
+        .take((MAX + 1) as u64)
         .read_until(b'\n', &mut frame)
         .await?;
     if frame.len() > MAX || frame.last() != Some(&b'\n') {
@@ -56,7 +99,24 @@ async fn read_frame(stream: &mut UnixStream) -> io::Result<Vec<u8>> {
     Ok(frame)
 }
 
-async fn handle(mut stream: UnixStream, store: &mut Store) -> io::Result<()> {
+async fn handle(stream: UnixStream, store: &mut Store) -> io::Result<()> {
+    let mut stream = BufReader::new(stream);
+    let owner = OwnerHello {
+        protocol: PROTOCOL,
+        release: env!("CARGO_PKG_VERSION").into(),
+    };
+    let hello = read_frame(&mut stream).await?;
+    let Some(client) = parse_hello::<ClientHello>(&hello) else {
+        // A legacy client sends the operation itself as the first frame.
+        return stream
+            .write_all(&frame(&incompatible_owner(None, Some(&owner)))?)
+            .await;
+    };
+    stream.write_all(&frame(&owner)?).await?;
+    if client.protocol != PROTOCOL {
+        return Ok(());
+    }
+
     let bytes = read_frame(&mut stream).await?;
     let reply = match serde_json::from_slice::<Request>(&bytes) {
         Ok(request) => match request.execute(store) {
@@ -65,12 +125,11 @@ async fn handle(mut stream: UnixStream, store: &mut Store) -> io::Result<()> {
         },
         Err(_) => Reply::Error(json!({"code":"invalid_request"})),
     };
-    let mut frame = serde_json::to_vec(&reply)?;
-    if frame.len() >= MAX {
-        frame = serde_json::to_vec(&Reply::Error(json!({"code":"response_too_large"})))?;
+    let mut response = frame(&reply)?;
+    if response.len() > MAX {
+        response = frame(&Reply::Error(json!({"code":"response_too_large"})))?;
     }
-    frame.push(b'\n');
-    stream.write_all(&frame).await
+    stream.write_all(&response).await
 }
 
 pub async fn serve(
@@ -143,17 +202,30 @@ impl Client {
     }
 
     pub async fn call(&self, operation: crate::command::Operation) -> io::Result<Reply> {
-        let mut frame = serde_json::to_vec(&Request {
+        let request = frame(&Request {
             namespace: self.namespace.clone(),
             operation,
         })?;
-        if frame.len() >= MAX {
+        if request.len() > MAX {
             return Err(ErrorKind::InvalidInput.into());
         }
-        frame.push(b'\n');
         timeout(WAIT, async {
-            let mut stream = self.connect().await?;
-            stream.write_all(&frame).await?;
+            let mut stream = BufReader::new(self.connect().await?);
+            stream
+                .write_all(&frame(&ClientHello { protocol: PROTOCOL })?)
+                .await?;
+            let hello = read_frame(&mut stream).await?;
+            let owner = parse_hello::<OwnerHello>(&hello).filter(|o| {
+                (1..=128).contains(&o.release.len())
+                    && o.release
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b".-+".contains(&b))
+            });
+            if owner.as_ref().is_none_or(|o| o.protocol != PROTOCOL) {
+                return Ok(incompatible_owner(Some(PROTOCOL), owner.as_ref()));
+            }
+
+            stream.write_all(&request).await?;
             let reply = read_frame(&mut stream).await?;
             Ok(serde_json::from_slice(&reply)?)
         })
