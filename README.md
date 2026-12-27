@@ -430,6 +430,30 @@ For a new index built from local observations, a foreground E5 owner can
 a stopped store. The caller still supplies every observation and link.
 Compare retrieval strategies with the [offline benchmark](docs/retrieval.md).
 
+## Move a stopped store
+
+The development build includes two offline commands. Stop the owner cleanly
+and choose new paths under a trusted local directory. Both commands cover
+**all namespaces** and print the number of records on success.
+
+```sh
+palimpsest --store ./original export ./memory.snapshot
+palimpsest --store ./restored restore ./memory.snapshot
+```
+
+The archive contains private text and write receipts in plaintext. Keep it
+outside the source store. Its checksum detects accidental damage. Restore
+only trusted archives. The first format accepts up to 64 MiB in total.
+Neither command replaces an existing destination. No server tool accepts
+archive paths.
+
+Restore rebuilds the index locally. For E5, append
+`--e5 "$E5_MODEL" "$E5_TOKENIZER" "$E5_RUNTIME"` to the restore command
+in an E5 build and [start the owner with those files](docs/embeddings.md).
+The default uses the model-free encoder. Check the restored history before
+switching clients. Keep the original until the new store has been verified.
+See [format and recovery limits](docs/adr/0014-logical-snapshots.md).
+
 ## Design and verification
 
 Linux CI measures line coverage with E5 enabled. It requires at least 80%

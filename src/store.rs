@@ -4,6 +4,7 @@ mod index;
 mod recall;
 mod reuse;
 mod review;
+mod snapshot;
 use crate::embedding::{Embedder, Embedding, Role};
 use crate::{Assessment, Basis, Change, Claim, Error, Explanation, Observation, ReviewReason};
 use crate::{KeyPage, KeySummary, Record, Write};
@@ -31,7 +32,7 @@ fn fact_key(input: &str) -> Result<String> {
     ))
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum Metadata {
     Observation {
@@ -175,6 +176,36 @@ struct Receipt<'a> {
     digest: String,
 }
 
+fn with_backpressure<T>(write: impl Fn() -> std::result::Result<T, YantrikDbError>) -> Result<T> {
+    // Backpressure rejects admission before commit. Give the workers time
+    // to drain a burst without repeating inference or retrying other errors.
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut result = write();
+    while let Err(YantrikDbError::Backpressure { retry_after_ms, .. }) = &result {
+        let delay = Duration::from_millis(*retry_after_ms);
+        if delay >= deadline.saturating_duration_since(Instant::now()) {
+            break;
+        }
+        std::thread::sleep(delay);
+        result = write();
+    }
+    Ok(result?)
+}
+
+fn validate_request_id(request_id: &str) -> Result<()> {
+    if request_id.is_empty()
+        || request_id.len() > 128
+        || !request_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b))
+    {
+        return Err(Error::Invalid(
+            "expected a 1-128 character ASCII request ID",
+        ));
+    }
+    Ok(())
+}
+
 fn edge(target: &str, link_type: LinkType) -> RecordLink {
     RecordLink {
         target_rid: target.to_owned(),
@@ -256,19 +287,7 @@ impl Namespace<'_> {
             )
         };
 
-        // Backpressure rejects admission before commit. Give the workers time
-        // to drain a burst without repeating inference or retrying other errors.
-        let deadline = Instant::now() + Duration::from_secs(3);
-        let mut result = write();
-        while let Err(YantrikDbError::Backpressure { retry_after_ms, .. }) = &result {
-            let delay = Duration::from_millis(*retry_after_ms);
-            if delay >= deadline.saturating_duration_since(Instant::now()) {
-                break;
-            }
-            std::thread::sleep(delay);
-            result = write();
-        }
-        Ok(result?)
+        with_backpressure(write)
     }
 
     fn lookup_request(&self, request_id: &str) -> Result<Option<(String, String)>> {
@@ -294,16 +313,7 @@ impl Namespace<'_> {
     /// Replaying the same logical write returns the original record ID, even
     /// after a subsequent revision. Failed attempts do not consume the ID.
     pub fn write_once(&mut self, request_id: &str, write: Write) -> Result<String> {
-        if request_id.is_empty()
-            || request_id.len() > 128
-            || !request_id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b))
-        {
-            return Err(Error::Invalid(
-                "expected a 1-128 character ASCII request ID",
-            ));
-        }
+        validate_request_id(request_id)?;
         let bytes = serde_json::to_vec(&write).map_err(Error::Metadata)?;
         let digest = blake3::hash(&bytes).to_hex().to_string();
         // Look up historical versions too, before checking the expected heads.

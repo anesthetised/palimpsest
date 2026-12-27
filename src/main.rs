@@ -18,8 +18,9 @@ struct Args {
     /// Private directory for the store and owner socket (required except for skill).
     #[arg(long)]
     store: Option<PathBuf>,
-    #[arg(long, default_value = "default")]
-    namespace: String,
+    /// Namespace for memory operations (defaults to "default").
+    #[arg(long)]
+    namespace: Option<String>,
     /// Idle lifetime of the owner if started here (auto-start defaults to 300 seconds).
     #[arg(long, global=true, value_parser=clap::value_parser!(u64).range(1..=86400))]
     idle_seconds: Option<u64>,
@@ -42,6 +43,16 @@ const STORE_HINT: &str = "Pass --store <STORE> before the command.";
 enum Action {
     /// Create a private store directory and initialize the database.
     Init,
+    /// Export all namespaces from a stopped store to a new archive.
+    Export { archive: PathBuf },
+    /// Restore all namespaces from an archive into a new store directory.
+    Restore {
+        archive: PathBuf,
+        /// Rebuild passage vectors with a pinned local E5 model.
+        #[cfg(feature = "e5")]
+        #[arg(long, num_args=3, value_names=["MODEL", "TOKENIZER", "RUNTIME"])]
+        e5: Option<Vec<PathBuf>>,
+    },
     /// Run the exclusive store owner in the foreground.
     Serve {
         /// Opt into the local multilingual E5 encoder for this owner.
@@ -150,15 +161,41 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     {
         source.symlink_metadata()?;
     }
-    ipc::private_dir(&dir)?;
+    if matches!(action, Action::Export { .. } | Action::Restore { .. }) {
+        if args.namespace.is_some() {
+            return Err("export and restore apply to all namespaces".into());
+        }
+    } else {
+        ipc::private_dir(&dir)?;
+    }
     let client = ipc::Client {
         dir,
-        namespace: args.namespace,
+        namespace: args.namespace.unwrap_or_else(|| "default".into()),
         idle_seconds: args.idle_seconds.unwrap_or(300),
     };
     let op = match action {
         Action::Init => {
             Store::open(&client.dir, Hashed)?;
+            return Ok(());
+        }
+        Action::Export { archive } => {
+            let count = Store::export_snapshot(&client.dir, &archive)?;
+            println!("{count}");
+            return Ok(());
+        }
+        Action::Restore {
+            archive,
+            #[cfg(feature = "e5")]
+            e5,
+        } => {
+            #[cfg(feature = "e5")]
+            let count = match e5 {
+                Some(paths) => Store::restore_snapshot(&archive, &client.dir, load_e5(&paths)?)?,
+                None => Store::restore_snapshot(&archive, &client.dir, Hashed)?,
+            };
+            #[cfg(not(feature = "e5"))]
+            let count = Store::restore_snapshot(&archive, &client.dir, Hashed)?;
+            println!("{count}");
             return Ok(());
         }
         Action::Serve {
