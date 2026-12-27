@@ -406,14 +406,23 @@ For example, call `discover` with `{}` or `{"prefix":"pl","limit":5}`.
 Use the optional `after` field to continue. Call `resolve` with
 `{"key":"plan"}`. Pass `{"id":"..."}` to `get`, `history`, `explain` or `impact`.
 After an upgrade, stop the old foreground owner or allow the background
-owner to exit, then restart the MCP client. Owners through v0.3.0 reject
-`context` and `score` with `invalid_request`. Owners before v0.3.0 omit
-search context and reject `timeline` with `invalid_request`. A v0.1.0 owner
-also lacks `impact` and can miss dispute warnings.
+owner to exit, then restart any MCP clients with the new binary. Restart
+a foreground E5 owner with its original model options before using clients.
+Published releases through v0.5.0 use an unversioned socket protocol.
+Mixing one of those binaries with a versioned peer fails before the
+operation runs. The CLI and MCP report `incompatible_owner` with restart
+instructions and the owner's release when known. Pause retries while
+waiting for idle shutdown. Each connection resets the idle timer.
 
-The local protocol uses newline-delimited JSON with a 1 MiB frame limit
-and a 10-second client timeout. The owner checks peer credentials. The default encoder
-uses 384-dimensional hashed word counts and requires no model files.
+Direct clients of `owner.sock` must now send `{"protocol":1}` first and
+wait for the [owner greeting](docs/adr/0013-owner-protocol.md) on the
+same connection before sending one operation. Both peers verify
+credentials. The 1 MiB limit includes the newline of each JSON frame.
+The 10-second client timeout covers connection, greeting and operation.
+This change requires no store migration.
+
+The default encoder uses 384-dimensional hashed word counts and requires
+no model files.
 The [optional local E5 encoder](docs/embeddings.md) runs in the owner process.
 For a new index built from local observations, a foreground E5 owner can
 [reuse passage vectors](docs/embeddings.md#reuse-observation-vectors) from
