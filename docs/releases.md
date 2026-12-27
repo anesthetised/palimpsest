@@ -4,8 +4,9 @@
 access to repository contents and cannot create a tag or publish a release.
 Pull requests touching packaging, license files or Cargo metadata run a rehearsal.
 The workflow builds natively on Apple Silicon, Intel macOS
-(`macos-15-intel`) and Linux x86-64. The macOS jobs also check the
-architecture of the extracted executable with `lipo`.
+(`macos-15-intel`), Linux x86-64 and Linux arm64 (`ubuntu-24.04-arm`).
+Each job checks the extracted executable's architecture with `lipo` on
+macOS or `readelf` on Linux.
 
 Review the release notes against the final candidate.
 Confirm the package version in Cargo.toml and check
@@ -14,19 +15,20 @@ from Actions on main, or dispatch it with `gh workflow run archives.yml --ref ma
 
 Download the `release-bundle` artifact within 14 days. Compare `commit.txt`
 with the intended main commit. From the directory containing the four
-archives, run `shasum -a 256 -c checksums.txt`. Review `notes.md` before
-requesting approval for the tag and publication. Check that the notes link
-to the source at the release tag and that the tag will match `commit.txt`.
+binary archives and the source archive, run `shasum -a 256 -c checksums.txt`.
+Review `notes.md` before requesting approval for the tag and publication.
+Check that source links point to the release tag and that the tag will
+match `commit.txt`.
 Use a fresh run on main for release assets. A PR preview may contain a temporary merge commit.
 
 ## Homebrew
 
-The bundle includes three binary archives, a source archive built from the same
+The bundle includes four binary archives, a source archive built from the same
 commit and a generated `palimpsest.rb`. The formula builds the source archive
 with Cargo's lockfile and the E5 feature. It pins the SHA-256 of the uploaded
 file. Keep the original bundle for any retries.
 
-After approval, tag the exact commit in `commit.txt`. Publish all four
+After approval, tag the exact commit in `commit.txt`. Publish all five
 `.tar.gz` files and `checksums.txt` with `notes.md` as the release description.
 Keep `commit.txt` and `palimpsest.rb` out of the release assets.
 
@@ -48,8 +50,9 @@ before publishing a new version. Keep existing tags and archives intact.
 
 ## Local checks
 
-Run `scripts/package.sh` from the repository root on Apple Silicon, Intel macOS or
-Linux x86-64 with stable Rust and Python 3.11+. It builds with the lockfile and the E5
+Run `scripts/package.sh` from the repository root on Apple Silicon, Intel macOS,
+Linux x86-64 or Linux arm64 with stable Rust and Python 3.11+. On Linux,
+install binutils for `readelf`. The script builds with the lockfile and the E5
 feature, then extracts the archive and checks the version. The extracted
 binary must reproduce `skills/palimpsest/SKILL.md` byte for byte before
 the script initializes a temporary store and rebuilds the empty index
@@ -66,7 +69,7 @@ updating dependencies. For crates that omit upstream files, copy the license and
 [YantrikDB 0.30.0](https://github.com/yantrikos/yantrikdb/tree/fbaffae9ec5b213de2e44ee07d290d2b45942900)
 ships without its workspace-level `LICENSE` and `NOTICE`.
 
-Place the archives from all three hosts at the same commit in `target/archives/`.
+Place the archives from all four hosts at the same commit in `target/archives/`.
 Run `scripts/bundle.sh` with Python 3.11+, Git and shasum installed. Start
 with a clean output directory. The script refuses to overwrite a bundle.
 For a rehearsal before the version bump, use `scripts/bundle.sh --preview`.
