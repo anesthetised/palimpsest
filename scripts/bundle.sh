@@ -16,6 +16,7 @@ tag="v$version"
 archives=(
     "palimpsest-$tag-aarch64-apple-darwin.tar.gz"
     "palimpsest-$tag-x86_64-apple-darwin.tar.gz"
+    "palimpsest-$tag-aarch64-unknown-linux-gnu.tar.gz"
     "palimpsest-$tag-x86_64-unknown-linux-gnu.tar.gz"
 )
 dest="target/bundle-$tag"

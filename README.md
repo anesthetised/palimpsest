@@ -46,6 +46,7 @@ Choose the archive matching your system.
 | --- | --- |
 | macOS, Apple Silicon | `aarch64-apple-darwin` |
 | macOS, Intel (amd64) | `x86_64-apple-darwin` |
+| Linux, ARM64 (from v0.6.0) | `aarch64-unknown-linux-gnu` |
 | Linux, x86-64 (amd64) | `x86_64-unknown-linux-gnu` |
 
 Download the matching archive and `checksums.txt` from the same
