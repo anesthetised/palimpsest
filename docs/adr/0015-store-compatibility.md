@@ -49,7 +49,7 @@ validate every record during normal startup.
 
 1. Stop all clients and the original owner. Retain the entire original.
    Rehearse on a disposable copy. Use a release that understands the source
-   to [export a logical snapshot](../../README.md#move-a-stopped-store).
+   to [export a logical snapshot](../stores.md#move-a-stopped-store).
    If a reader rejects the layout or cannot account for all data, stop.
    Never edit version markers, remove journals or open an unknown newer
    format with an older executable.
