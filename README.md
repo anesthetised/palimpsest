@@ -52,10 +52,10 @@ Choose the archive matching your system.
 Download the matching archive and `checksums.txt` from the same
 [release](https://github.com/anesthetised/palimpsest/releases).
 In an empty directory, verify the checksum before extracting the binary.
-This example uses the Apple Silicon archive for v0.6.0.
+This example uses the Apple Silicon archive for v0.7.0.
 
 ```sh
-archive=palimpsest-v0.6.0-aarch64-apple-darwin.tar.gz
+archive=palimpsest-v0.7.0-aarch64-apple-darwin.tar.gz
 grep -F "  $archive" checksums.txt | shasum -a 256 -c - &&
   tar -xzf "$archive" &&
   ./palimpsest --version
@@ -431,9 +431,12 @@ credentials. The 1 MiB limit includes the newline of each JSON frame.
 The 10-second client timeout covers connection, greeting and operation.
 This change requires no store migration.
 
-The owner [checks the database format](docs/adr/0015-store-compatibility.md)
-before backend startup. Existing v0.6.0 stores using the same encoder need
-no reindex. If you see `incompatible_store`, keep the original intact.
+Starting with v0.7.0, the owner [checks the database format](docs/adr/0015-store-compatibility.md)
+before backend startup. Standard v0.6.0 stores using the same encoder need
+no migration or reindexing. Restart the owner to enable the check. See the
+[upgrade notes](docs/releases/v0.7.0.md) for CLI exit codes and Rust API changes.
+
+If you see `incompatible_store`, keep the original intact.
 Use a compatible release on a stopped copy to [export and restore](#move-a-stopped-store)
 into a new directory. A populated store with the recognized layout but no
 encoder marker is eligible for validated export only. If export fails,
