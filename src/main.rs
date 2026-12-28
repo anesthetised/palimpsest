@@ -134,7 +134,14 @@ async fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("palimpsest: {e}");
-            ExitCode::FAILURE
+            if matches!(
+                e.downcast_ref::<palimpsest::Error>(),
+                Some(palimpsest::Error::IncompatibleStore)
+            ) {
+                ExitCode::from(ipc::INCOMPATIBLE_STORE)
+            } else {
+                ExitCode::FAILURE
+            }
         }
     }
 }

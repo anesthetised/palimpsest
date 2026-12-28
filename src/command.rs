@@ -173,6 +173,7 @@ pub enum Reply {
 impl From<Error> for Reply {
     fn from(err: Error) -> Self {
         let code = match err {
+            Error::IncompatibleStore => "incompatible_store",
             Error::Embedding(_) => "embedding_error",
             Error::RequestMismatch => "request_mismatch",
             Error::Invalid(_) => "invalid_input",

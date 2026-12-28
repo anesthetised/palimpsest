@@ -60,6 +60,23 @@ impl Embedder for Encoder {
     }
 }
 
+// Fail after one record reaches the staging database.
+struct Interrupted(bool);
+
+impl Embedder for Interrupted {
+    fn space(&self) -> Space {
+        Hashed.space()
+    }
+
+    fn encode(&mut self, role: Role, text: &str) -> Result<Vec<f32>, Error> {
+        if self.0 {
+            return Err(Error::Embedding("interrupted restore"));
+        }
+        self.0 = true;
+        Hashed.encode(role, text)
+    }
+}
+
 #[test]
 fn restored_history_evidence_and_receipts_survive_reopening_in_a_new_vector_space() {
     let source = private();
@@ -118,6 +135,15 @@ fn restored_history_evidence_and_receipts_survive_reopening_in_a_new_vector_spac
     };
     let before = inspect(&mut Store::open(source.path(), Hashed).unwrap());
     assert_eq!(Store::export_snapshot(source.path(), &archive).unwrap(), 8);
+    assert!(matches!(
+        Store::restore_snapshot(&archive, &dest, Interrupted(false)),
+        Err(Error::Embedding("interrupted restore"))
+    ));
+    assert!(!dest.exists());
+    assert_eq!(
+        inspect(&mut Store::open(source.path(), Hashed).unwrap()),
+        before
+    );
     source.close().unwrap();
     assert_eq!(
         Store::restore_snapshot(&archive, &dest, Encoder).unwrap(),
@@ -147,6 +173,56 @@ fn restored_history_evidence_and_receipts_survive_reopening_in_a_new_vector_spac
         Store::export_snapshot(&dest, &work.path().join("again")).unwrap(),
         8
     );
+}
+
+#[test]
+#[ignore = "requires a trusted local v0.6.0 executable"]
+fn previous_release_and_candidate_can_reopen_disposable_copies() {
+    let previous = std::env::var_os("PALIMPSEST_PREVIOUS").expect("path to v0.6.0");
+    let version = Command::new(&previous).arg("--version").output().unwrap();
+    assert_eq!(version.stdout, b"palimpsest 0.6.0\n");
+    let work = private();
+    let path = |name: &str| work.path().join(name);
+    let run = |dir: &str, args: &[&str]| {
+        let out = Command::new(&previous)
+            .current_dir(work.path())
+            .args(["--store", dir])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+
+    // Let the previous binary create the physical layout from a logical fixture.
+    let fixture = private();
+    let mut store = Store::open(fixture.path(), Hashed).unwrap();
+    let mut ns = store.namespace("demo").unwrap();
+    let report_id = ns.observe(report("Friday"), None).unwrap();
+    let id = ns.write_once("request", plan(&report_id)).unwrap();
+    ns.observe(report("Monday"), Some(&report_id)).unwrap();
+    ns.observe_with_links(report("Disputed"), None, Some(&id), None)
+        .unwrap();
+    drop(store);
+    Store::export_snapshot(fixture.path(), &path("original")).unwrap();
+    run("old", &["restore", "original"]);
+    run("old", &["export", "backup"]);
+
+    let mut candidate = Store::open(&path("old"), Hashed).unwrap();
+    let mut ns = candidate.namespace("demo").unwrap();
+    assert_eq!(ns.write_once("request", plan(&report_id)).unwrap(), id);
+    assert!(ns.resolve("plan").unwrap()[0].needs_review);
+    drop(candidate);
+    Store::restore_snapshot(&path("backup"), &path("new"), Hashed).unwrap();
+    for dir in ["old", "new"] {
+        // Force a normal open in the old binary. Export alone is read-only.
+        run(dir, &["init"]);
+        let copy = format!("{dir}.snapshot");
+        run(dir, &["export", &copy]);
+        assert_eq!(
+            fs::read(path(&copy)).unwrap(),
+            fs::read(path("original")).unwrap()
+        );
+    }
 }
 
 #[test]

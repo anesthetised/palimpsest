@@ -1,3 +1,4 @@
+mod compatibility;
 mod context;
 mod impact;
 mod index;
@@ -69,7 +70,11 @@ impl Store {
         model: impl Embedder + 'static,
         source: &Path,
     ) -> Result<Self> {
-        Self::open_inner(dir, model, Some(reuse::Source::lock(source)?))
+        let source = reuse::Source::lock(source)?;
+        if source.prior.space.is_none() {
+            return Err(Error::IncompatibleStore);
+        }
+        Self::open_inner(dir, model, Some(source))
     }
 
     fn open_inner(
@@ -77,8 +82,12 @@ impl Store {
         model: impl Embedder + 'static,
         source: Option<reuse::Source>,
     ) -> Result<Self> {
-        let mut store = Self::acquire(dir, model, source.is_some())?;
-        store.check_space()?;
+        let mode = if source.is_some() {
+            compatibility::Open::Fresh
+        } else {
+            compatibility::Open::Owner
+        };
+        let mut store = Self::acquire(dir, model, mode)?;
         if let Some(source) = source {
             store.passages = source.load(&store)?;
         }
@@ -88,9 +97,13 @@ impl Store {
         Ok(store)
     }
 
-    fn acquire(dir: &Path, model: impl Embedder + 'static, fresh: bool) -> Result<Self> {
-        let dimensions = model.space().dimensions;
-        if dimensions == 0 {
+    fn acquire(
+        dir: &Path,
+        model: impl Embedder + 'static,
+        mode: compatibility::Open,
+    ) -> Result<Self> {
+        let space = model.space();
+        if space.dimensions == 0 {
             return Err(Error::Embedding("unsupported vector dimension"));
         }
         let file = File::options()
@@ -101,15 +114,7 @@ impl Store {
             .open(dir.join("owner.lock"))
             .map_err(Error::Io)?;
         let guard = OwnerLock::acquire(file)?;
-        if fresh {
-            reuse::require_new_database(dir)?;
-        }
-        let path = dir.join("memory.db");
-        let db = YantrikDB::new(
-            path.to_str()
-                .ok_or(Error::Invalid("invalid database path"))?,
-            dimensions,
-        )?;
+        let db = compatibility::open(dir, space, mode)?;
         Ok(Self {
             workers: None,
             db: Arc::new(db),

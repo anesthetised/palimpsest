@@ -422,6 +422,14 @@ credentials. The 1 MiB limit includes the newline of each JSON frame.
 The 10-second client timeout covers connection, greeting and operation.
 This change requires no store migration.
 
+The owner [checks the database format](docs/adr/0015-store-compatibility.md)
+before backend startup. Existing v0.6.0 stores using the same encoder need
+no reindex. If you see `incompatible_store`, keep the original intact.
+Use a compatible release on a stopped copy to [export and restore](#move-a-stopped-store)
+into a new directory. A populated store with the recognized layout but no
+encoder marker is eligible for validated export only. If export fails,
+stop and retain the copy. Never force a downgrade or change format markers.
+
 The default encoder uses 384-dimensional hashed word counts and requires
 no model files.
 The [optional local E5 encoder](docs/embeddings.md) runs in the owner process.

@@ -191,3 +191,42 @@ fn rejected_or_interrupted_clients_leave_no_record_or_receipt() {
     fresh["report"]["text"] = json!("Due Monday");
     assert!(cli(path, "observe", &fresh)["ok"]["id"].is_string());
 }
+
+#[test]
+fn cli_and_mcp_report_an_incompatible_store_when_auto_start_fails() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let path = &dir.path().join("store");
+    assert!(
+        super::command(path, "init")
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let file = path.join("memory.db");
+    {
+        let db =
+            yantrikdb::YantrikDB::new(file.to_str().unwrap(), palimpsest::embedding::DIM).unwrap();
+        db.conn()
+            .execute(
+                "UPDATE meta SET value = '57' WHERE key = 'schema_version'",
+                [],
+            )
+            .unwrap();
+    }
+    let before = std::fs::read(&file).unwrap();
+    let error = &cli(path, "recall", &json!("Friday"))["error"];
+    assert_eq!(error["code"], "incompatible_store");
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains("export") && message.contains("restore"));
+    let mut rpc = mcp(path);
+    let response = rpc(
+        2,
+        "tools/call",
+        json!({"name":"observe","arguments":report()}),
+    );
+    assert_eq!(response["isError"], true);
+    assert_eq!(response["structuredContent"], *error);
+    assert!(!path.join("owner.sock").exists());
+    assert!(before == std::fs::read(file).unwrap());
+}

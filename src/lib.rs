@@ -269,6 +269,7 @@ pub struct ReviewReason {
 #[derive(Debug)]
 pub enum Error {
     Busy,
+    IncompatibleStore,
     Embedding(&'static str),
     RequestMismatch,
     Conflict { actual: Vec<String> },
@@ -289,6 +290,10 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::RequestMismatch => f.write_str("request ID already used for a different write"),
+            Self::IncompatibleStore => f.write_str(
+                "incompatible store. Keep the original intact. Open a copy with the version that \
+                 created it. Use a compatible release to export a snapshot and restore into a new directory",
+            ),
             Self::Busy => f.write_str("store already has an owner"),
             Self::Conflict { .. } => f.write_str("the current versions have changed"),
             Self::Invalid(msg) | Self::Embedding(msg) => f.write_str(msg),
