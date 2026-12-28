@@ -199,7 +199,7 @@ fn change(
     let affected = closure(db, "prior", &roots)?
         .symmetric_difference(&before)
         .count();
-    let path = dir.canonicalize().map_err(Error::Io)?.join("memory.db");
+    let path = crate::platform::database_path(dir).map_err(Error::Io)?;
     // Bind to the exact checkpoint, including the previous receipt (ABA).
     let mut hash = blake3::Hasher::new();
     hash.update(
@@ -292,33 +292,29 @@ impl View {
 mod tests {
     use super::*;
     use crate::{Observation, Write, embedding::Hashed};
-    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn failed_index_append_blocks_use_until_replay_after_restart() {
-        let dir = tempfile::Builder::new()
-            .permissions(std::fs::Permissions::from_mode(0o700))
-            .tempdir()
-            .unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("store");
+        crate::platform::private_dir(&dir).unwrap();
         let report = |text: &str| Observation {
             text: text.into(),
             origin: "letter".into(),
             reported_by: "dispatch".into(),
             occurred_at: None,
         };
-        let mut store = Store::open(dir.path(), Hashed).unwrap();
+        let mut store = Store::open(&dir, Hashed).unwrap();
         let root = store
             .namespace("demo")
             .unwrap()
             .observe(report("first"), None)
             .unwrap();
         drop(store);
-        let token = Store::forget(dir.path(), "demo", &root, None)
-            .unwrap()
-            .token;
-        Store::forget(dir.path(), "demo", &root, Some(&token)).unwrap();
+        let token = Store::forget(&dir, "demo", &root, None).unwrap().token;
+        Store::forget(&dir, "demo", &root, Some(&token)).unwrap();
 
-        let mut store = Store::open(dir.path(), Hashed).unwrap();
+        let mut store = Store::open(&dir, Hashed).unwrap();
         store
             .view
             .as_ref()
@@ -343,7 +339,7 @@ mod tests {
         assert!(ns.observe(report("third"), None).is_err());
         drop(store);
 
-        let mut store = Store::open(dir.path(), Hashed).unwrap();
+        let mut store = Store::open(&dir, Hashed).unwrap();
         let mut ns = store.namespace("demo").unwrap();
         let page = ns.timeline(None, None, None, 2).unwrap();
         assert_eq!(page.hits.len(), 1);

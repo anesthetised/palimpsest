@@ -3,11 +3,8 @@
 use super::Result;
 use crate::Error;
 use crate::embedding::Space;
-use rustix::process::geteuid;
 use std::fmt::Write;
-use std::fs;
 use std::io::ErrorKind;
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use yantrikdb::{YantrikDB, schema::SCHEMA_VERSION};
 
@@ -23,20 +20,18 @@ pub(super) enum Open {
 }
 
 pub(super) fn regular(path: &Path) -> Result<Option<u64>> {
-    match fs::symlink_metadata(path) {
+    match crate::platform::regular_size(path) {
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) if e.kind() == ErrorKind::PermissionDenied => Err(Error::IncompatibleStore),
         Err(e) => Err(Error::Io(e)),
-        Ok(m) if m.is_file() && m.nlink() == 1 && m.uid() == geteuid().as_raw() => {
-            Ok(Some(m.len()))
-        }
-        Ok(_) => Err(Error::IncompatibleStore),
+        Ok(size) => Ok(Some(size)),
     }
 }
 
 pub(super) fn open(dir: &Path, space: Space, mode: Open) -> Result<YantrikDB> {
     // Use the same absolute path for inspection and open. A relative path
     // starting with "file:" would otherwise be interpreted as a SQLite URI.
-    let path = dir.canonicalize().map_err(Error::Io)?.join("memory.db");
+    let path = crate::platform::database_path(dir).map_err(Error::Io)?;
     let existing = regular(&path)?.is_some();
     let wal = regular(&dir.join("memory.db-wal"))?;
     let shm = regular(&dir.join("memory.db-shm"))?;
@@ -83,9 +78,19 @@ pub(super) struct Prior {
 /// Only logical export can recover a populated pre-release store without an
 /// encoder tag. The caller must validate every record and link before export.
 pub(super) fn inspect(path: &Path, immutable: bool) -> Result<Prior> {
+    #[cfg(unix)]
     let mut uri = String::from("file:");
+    // SQLite's local drive URI starts with three slashes, e.g. file:///C:/data.
+    #[cfg(windows)]
+    let mut uri = String::from("file:///");
+
     for &byte in path.as_os_str().as_encoded_bytes() {
-        if byte.is_ascii_alphanumeric() || b"/._-".contains(&byte) {
+        #[cfg(windows)]
+        let byte = if byte == b'\\' { b'/' } else { byte };
+        if byte.is_ascii_alphanumeric()
+            || b"/._-".contains(&byte)
+            || (cfg!(windows) && byte == b':')
+        {
             uri.push(byte as char);
         } else {
             write!(uri, "%{byte:02X}").unwrap();

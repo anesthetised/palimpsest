@@ -1,17 +1,11 @@
+mod fixture;
+
+use fixture::private;
 use palimpsest::embedding::{Embedder, Hashed};
 use palimpsest::{Error, Observation, Store};
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use tempfile::TempDir;
 use yantrikdb::YantrikDB;
-
-fn private() -> TempDir {
-    tempfile::Builder::new()
-        .permissions(fs::Permissions::from_mode(0o700))
-        .tempdir_in("/tmp")
-        .unwrap()
-}
 
 fn populated(dir: &Path) -> String {
     let mut store = Store::open(dir, Hashed).unwrap();
@@ -78,6 +72,30 @@ fn only_absence_allows_initialization() {
     assert_refused(dir.path());
     fs::write(&file, b"not a database").unwrap();
     assert_refused(dir.path());
+}
+
+#[test]
+fn rejects_hard_links_to_the_database_and_each_sidecar() {
+    let dir = private();
+    populated(dir.path());
+    for name in [
+        "memory.db",
+        "memory.db-wal",
+        "memory.db-shm",
+        "memory.db-journal",
+    ] {
+        let path = dir.path().join(name);
+        let link = dir.path().join("alias");
+        if name != "memory.db" {
+            fs::write(&path, []).unwrap();
+        }
+        fs::hard_link(&path, &link).unwrap();
+        assert_refused(dir.path());
+        fs::remove_file(link).unwrap();
+        if name != "memory.db" {
+            fs::remove_file(path).unwrap();
+        }
+    }
 }
 
 #[test]

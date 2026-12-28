@@ -3,7 +3,7 @@
 [Documentation](README.md)
 
 Stores are local and unencrypted. Use a private directory owned by the
-current user. Keep the path short enough for `owner.sock`. Namespaces
+current user. Namespaces
 share storage and access permissions. Use separate stores for isolation.
 You can [hide a record and recover it later](#hide-or-recover-a-record).
 [Permanent erasure](adr/0017-erasure-boundary.md) is disabled. A snapshot
@@ -13,7 +13,17 @@ longer returns the report.
 ## Local owner
 
 `palimpsest --store /absolute/private/store init` initializes a model-free store.
-The CLI and MCP server share one owner over a Unix domain socket.
+The CLI and MCP server share one owner. On Unix, keep the store path
+short enough for the Unix domain socket `owner.sock`. On Windows, the
+clients use a local named pipe and verify the owner on every connection.
+
+On Windows use a local NTFS drive and a trusted parent, such as
+`$env:LOCALAPPDATA`. Avoid shared folders, network drives, junctions and
+cloud sync. Let the [CLI create the directory](install.md#windows).
+Existing directories and database files must allow the current account
+and exclude other ordinary users. Administrators and SYSTEM can have
+access. Palimpsest rejects unsafe permissions without changing them.
+See [Windows ownership](adr/0019-windows-ownership.md) for the limits.
 
 Clients start the owner on demand. A background owner exits after 300
 idle seconds. Override with `--idle-seconds N` on the starting client.
@@ -89,7 +99,7 @@ prevents an irreversible backend migration.
 
 ### Connection compatibility
 
-The socket protocol alone cannot tell you which database you are using.
+The owner protocol alone cannot tell you which database you are using.
 A running v0.7.0 owner can handle requests from a new client against the old
 store. Stop the owner before switching versions.
 
@@ -144,9 +154,10 @@ The default uses the model-free encoder. Check the restored history before
 switching clients. Keep the original until the new store has been verified.
 See [format and recovery limits](adr/0014-logical-snapshots.md).
 
-## Socket protocol
+## Owner protocol
 
-Direct clients of `owner.sock` must send `{"protocol":1}` first and
+Direct clients of the Unix socket or Windows named pipe must send
+`{"protocol":1}` first and
 wait for the [owner greeting](adr/0013-owner-protocol.md) on the
 same connection before sending one operation. Both peers verify
 credentials. The 1 MiB limit includes the newline of each JSON frame.

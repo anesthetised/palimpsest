@@ -1,3 +1,6 @@
+mod fixture;
+
+use fixture::private;
 use palimpsest::embedding::Hashed;
 use palimpsest::{Assessment, Basis, Claim, Confidence, Error, Observation, Record, Store};
 use serde_json::json;
@@ -26,7 +29,7 @@ fn claim(ids: &[&str]) -> Claim {
 
 #[test]
 fn review_follows_original_premises_and_applies_an_explicit_cutoff() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private();
     let mut store = Store::open(dir.path(), Hashed).unwrap();
     let mut ns = store.namespace("demo").unwrap();
     let a = ns.observe(report("first"), None).unwrap();
@@ -72,7 +75,7 @@ fn review_follows_original_premises_and_applies_an_explicit_cutoff() {
 
 #[test]
 fn empty_pages_advance_and_oversized_graphs_are_identified() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private();
     let mut store = Store::open(dir.path(), Hashed).unwrap();
     let foreign = store
         .namespace("other")
@@ -125,7 +128,7 @@ fn empty_pages_advance_and_oversized_graphs_are_identified() {
 
 #[test]
 fn explicit_links_survive_review_and_shared_origins_count_once() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private();
     let mut store = Store::open(dir.path(), Hashed).unwrap();
     let mut ns = store.namespace("demo").unwrap();
     let a = ns.observe(report("original"), None).unwrap();
@@ -180,7 +183,7 @@ fn explicit_links_survive_review_and_shared_origins_count_once() {
 
 #[test]
 fn impact_tracks_exact_premises_through_replaced_versions_after_restart() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private();
     let mut store = Store::open(dir.path(), Hashed).unwrap();
     let mut ns = store.namespace("demo").unwrap();
     let original = ns.observe(report("first"), None).unwrap();
@@ -221,7 +224,7 @@ fn impact_tracks_exact_premises_through_replaced_versions_after_restart() {
 
 #[test]
 fn impact_prefers_a_direct_path_and_follows_explicit_reuse_of_an_old_version() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private();
     let mut store = Store::open(dir.path(), Hashed).unwrap();
     let mut ns = store.namespace("demo").unwrap();
     let origin = ns.observe(report("source"), None).unwrap();
@@ -239,7 +242,7 @@ fn impact_prefers_a_direct_path_and_follows_explicit_reuse_of_an_old_version() {
 
 #[test]
 fn impact_rejects_links_from_another_namespace() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private();
     let mut store = Store::open(dir.path(), Hashed).unwrap();
     let source = store
         .namespace("demo")
@@ -276,7 +279,7 @@ fn impact_rejects_links_from_another_namespace() {
 
 #[test]
 fn a_dispute_follows_the_exact_claim_version_through_shared_evidence() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private();
     let mut store = Store::open(dir.path(), Hashed).unwrap();
     let mut ns = store.namespace("demo").unwrap();
     let source = ns.observe(report("dispatch"), None).unwrap();
@@ -330,7 +333,7 @@ fn a_dispute_follows_the_exact_claim_version_through_shared_evidence() {
 
 #[test]
 fn correcting_a_challenge_does_not_retract_it_or_clear_explicit_reuse() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private();
     let mut store = Store::open(dir.path(), Hashed).unwrap();
     let mut ns = store.namespace("demo").unwrap();
     let source = ns.observe(report("source"), None).unwrap();
@@ -354,7 +357,7 @@ fn correcting_a_challenge_does_not_retract_it_or_clear_explicit_reuse() {
 
 #[test]
 fn dispute_paths_share_the_review_output_budget() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private();
     let mut store = Store::open(dir.path(), Hashed).unwrap();
     let mut ns = store.namespace("demo").unwrap();
     let source = ns.observe(report("source"), None).unwrap();

@@ -26,7 +26,7 @@ pub(super) fn trial(
     empty: bool,
     agent: impl FnMut(&Value) -> Value,
 ) -> Value {
-    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let dir = crate::fixture::private();
     let path = &dir.path().join("store");
     let fixture = if empty {
         Fixture::default()

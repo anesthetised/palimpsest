@@ -1,7 +1,6 @@
 use palimpsest::embedding::{DIM, Embedder, Hashed, Role, Space};
 use palimpsest::{Assessment, Claim, Error, Namespace, Observation, RecallMode, Store};
 use serde_json::{Value, json};
-use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
 
 struct Fixed;
@@ -54,10 +53,7 @@ fn pair(root: &Path, seed: impl FnOnce(&mut Namespace<'_>)) -> (Store, Store) {
     let isolated = root.join("isolated");
     let snapshot = root.join("snapshot");
     let shared = root.join("shared");
-    std::fs::DirBuilder::new()
-        .mode(0o700)
-        .create(&isolated)
-        .unwrap();
+    palimpsest::platform::private_dir(&isolated).unwrap();
     {
         let mut store = Store::open(&isolated, Fixed).unwrap();
         seed(&mut store.namespace("a").unwrap());

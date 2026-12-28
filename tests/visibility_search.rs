@@ -1,20 +1,13 @@
+mod fixture;
+
+use fixture::private;
 use palimpsest::embedding::{DIM, Embedder, Hashed, Role, Space};
 use palimpsest::{Assessment, Claim, Error, Namespace, Observation, RecallMode, Store};
 use serde_json::json;
-use std::fs::Permissions;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use tempfile::TempDir;
 use yantrikdb::YantrikDB;
-
-fn private() -> TempDir {
-    tempfile::Builder::new()
-        .permissions(Permissions::from_mode(0o700))
-        .tempdir_in("/tmp")
-        .unwrap()
-}
 
 #[derive(Clone, Default)]
 struct Encoder(Arc<AtomicUsize>);

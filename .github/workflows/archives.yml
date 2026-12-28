@@ -4,12 +4,14 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
+      - .gitattributes
       - .github/workflows/archives.yml
       - LICENSE
       - licenses/**
       - Cargo.lock
       - scripts/notices.py
       - scripts/package.sh
+      - scripts/windows.py
       - skills/palimpsest/SKILL.md
       - scripts/palimpsest.rb.in
       - scripts/bundle.sh
@@ -30,17 +32,25 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-latest, macos-15-intel, ubuntu-latest, ubuntu-24.04-arm]
+        include:
+          - os: windows-2025
+            toolchain: stable-x86_64-pc-windows-msvc
+          - os: windows-11-arm
+            toolchain: stable-aarch64-pc-windows-msvc
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup default stable
-      - run: scripts/package.sh
+      - run: rustup default ${{ matrix.toolchain || 'stable' }}
+      - if: runner.os != 'Windows'
+        run: scripts/package.sh
+      - if: runner.os == 'Windows'
+        run: python scripts/windows.py package
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: archive-${{ matrix.os }}
-          path: target/archives/*.tar.gz
+          path: target/archives/*
           if-no-files-found: error
           retention-days: 7
 

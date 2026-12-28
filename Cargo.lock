@@ -1301,6 +1301,7 @@ dependencies = [
  "tempfile",
  "tokenizers",
  "tokio",
+ "windows-sys",
  "yantrikdb",
 ]
 

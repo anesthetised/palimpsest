@@ -3,9 +3,9 @@
 [Documentation](README.md)
 
 Pass `--store PATH` before every command except [`skill`](mcp.md#agent-skill).
-The directory must belong to the current user and deny access to group
-and others. Keep the path short enough for a Unix socket named `owner.sock`.
-A new directory is created with mode 0700 if its parent exists.
+Choose a [private local directory](stores.md#local-owner) under an existing
+parent. Palimpsest creates it with mode 0700 on Unix or an owner-only
+access list on Windows.
 Use `--namespace NAME` to select a logical scope
 (default `default`). Namespaces share an owner and are not an access boundary.
 

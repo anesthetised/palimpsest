@@ -44,9 +44,48 @@ The macOS build has no Developer ID signature or notarization. The archives
 include E5 support. Model files and ONNX Runtime are optional and separate.
 Put the verified executable on your `PATH` or use `./palimpsest` in the examples.
 
+## Windows
+
+Windows support is new since v0.7.0. Build this checkout with stable Rust,
+the MSVC C++ build tools and the Windows SDK, or use a release that lists
+Windows ZIPs. Choose the native target for your machine.
+
+| Windows | Rust target and ZIP suffix |
+| --- | --- |
+| x64 | `x86_64-pc-windows-msvc` |
+| ARM64 | `aarch64-pc-windows-msvc` |
+
+For a ZIP, download just that archive and its release's `checksums.txt`
+into an empty directory. Verify and extract them in PowerShell.
+
+```powershell
+$zip = Get-Item .\palimpsest-v*-pc-windows-msvc.zip
+$digest = (Get-FileHash $zip.FullName -Algorithm SHA256).Hash
+if ((Get-Content .\checksums.txt) -notcontains "$digest  $($zip.Name)") {
+    throw "Archive checksum missing or incorrect"
+}
+Expand-Archive -LiteralPath $zip.FullName -DestinationPath .\bin
+$exe = (Resolve-Path .\bin\palimpsest.exe).Path
+```
+
+For a source build, run the [commands below](#build-from-source) and set
+`$exe = (Resolve-Path .\target\debug\palimpsest.exe).Path` instead.
+Try a model-free store under an existing, trusted local parent. Let
+Palimpsest create the final directory with a private access list.
+
+```powershell
+& $exe --version
+$store = Join-Path $env:LOCALAPPDATA 'Palimpsest Demo'
+& $exe --store $store init
+& $exe --store $store discover
+```
+
+Use the same paths in your [MCP host](mcp.md). For optional semantic
+search, follow the [Windows E5 instructions](embeddings.md#windows).
+
 ## Build from source
 
-Use stable Rust on macOS or Linux. The build pins [YantrikDB 0.31.0](https://crates.io/crates/yantrikdb/0.31.0)
+Use stable Rust on macOS, Linux or Windows. The build pins [YantrikDB 0.31.0](https://crates.io/crates/yantrikdb/0.31.0)
 for [atomic linked writes](https://github.com/yantrikos/yantrikdb/pull/424)
 and [indexed head lookups](https://github.com/yantrikos/yantrikdb/pull/425).
 

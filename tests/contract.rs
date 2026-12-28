@@ -2,6 +2,9 @@
 #[path = "contract/model.rs"]
 mod model;
 
+mod fixture;
+
+use fixture::private;
 use model::{Graph, Node, Proof, Reason, Step, Step::*};
 use palimpsest::{
     Assessment, CandidateReason, Change, Claim, Error, Explanation, Namespace, Observation,
@@ -254,7 +257,7 @@ impl Run {
 }
 
 fn check_pair(north: u8, south: u8) {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private();
     let mut store = Store::open(dir.path(), Hashed).unwrap();
     let a = Run::replay(&mut store.namespace("north").unwrap(), north);
     let b = Run::replay(&mut store.namespace("south").unwrap(), south);
@@ -293,7 +296,7 @@ fn seeds_3_and_4() {
 
 #[test]
 fn a_partial_context_cannot_certify_a_clean_proof() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private();
     let mut store = Store::open(dir.path(), Hashed).unwrap();
     let mut ns = store.namespace("boundary").unwrap();
     let sources: Vec<_> = (0..64)
@@ -329,7 +332,7 @@ fn a_partial_context_cannot_certify_a_clean_proof() {
 
 #[test]
 fn impact_at_the_public_path_budget_retains_only_confirmed_witnesses() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private();
     let mut store = Store::open(dir.path(), Hashed).unwrap();
     let mut ns = store.namespace("boundary").unwrap();
     let mut chain = vec![ns.observe(report("root"), None).unwrap()];

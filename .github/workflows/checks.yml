@@ -18,8 +18,14 @@ env:
 jobs:
   rust:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
+        include:
+          - os: windows-2025
+            toolchain: stable-x86_64-pc-windows-msvc
+          - os: windows-11-arm
+            toolchain: stable-aarch64-pc-windows-msvc
     runs-on: ${{ matrix.os }}
     outputs:
       coverage: ${{ steps.coverage.outputs.percent }}
@@ -27,13 +33,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup default stable
+      - run: rustup default ${{ matrix.toolchain || 'stable' }}
       - run: rustup component add rustfmt clippy
+      - name: Leave room for both MSVC test builds and the E5 graph
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: '"CARGO_PROFILE_DEV_DEBUG=0" >> $env:GITHUB_ENV'
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
       - run: cargo clippy --locked --workspace --all-targets --features e5 -- -D warnings
-      - if: runner.os == 'macOS'
+      - if: runner.os != 'Linux'
         run: cargo test --locked --workspace --features e5
       - if: runner.os == 'Linux'
         uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
@@ -74,6 +84,14 @@ jobs:
             end
           ' "$RUNNER_TEMP/coverage.json"
       - run: cargo test --locked --features e5 --example retrieval
+      - name: Check store and pipe access as a second local user
+        if: runner.os == 'Windows'
+        timeout-minutes: 3
+        run: python scripts/windows_access.py
+      - name: Download verified E5 assets and test native inference
+        if: runner.os == 'Windows'
+        timeout-minutes: 15
+        run: python scripts/windows.py e5
 
   badge:
     name: Publish coverage badge

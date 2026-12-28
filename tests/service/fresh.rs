@@ -103,7 +103,7 @@ fn seed(path: &Path) -> Vec<Value> {
 }
 
 fn run_twice(mut read: impl FnMut(&Path, &str)) {
-    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let dir = crate::fixture::private();
     let path = &dir.path().join("store");
     let first = owner(path);
     let ids = seed(path);
@@ -210,7 +210,7 @@ fn fresh_session_follows_evidence_across_restart() {
 // rediscovers the reports and decisions from the question on each restart.
 #[test]
 fn correction_reaches_only_the_affected_decision_across_sessions() {
-    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let dir = crate::fixture::private();
     let path = &dir.path().join("store");
     let (staff, guests) = {
         let _owner = owner(path);

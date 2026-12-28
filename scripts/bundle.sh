@@ -18,6 +18,8 @@ archives=(
     "palimpsest-$tag-x86_64-apple-darwin.tar.gz"
     "palimpsest-$tag-aarch64-unknown-linux-gnu.tar.gz"
     "palimpsest-$tag-x86_64-unknown-linux-gnu.tar.gz"
+    "palimpsest-$tag-aarch64-pc-windows-msvc.zip"
+    "palimpsest-$tag-x86_64-pc-windows-msvc.zip"
 )
 dest="target/bundle-$tag"
 if [[ "$preview" == true ]]; then
@@ -33,11 +35,20 @@ fi
 work=$(mktemp -d target/bundle.XXXXXXXX)
 trap 'rm -rf "$work"' EXIT
 for archive in "${archives[@]}"; do
-    tar -tzf "target/archives/$archive" > "$work/contents"
-    printf '%s\n' LICENSE NOTICE palimpsest | cmp - "$work/contents"
-    tar -xOzf "target/archives/$archive" LICENSE | cmp - LICENSE
-    tar -xOzf "target/archives/$archive" NOTICE | grep -Fx "palimpsest $version (AGPL-3.0-only)"
-    cp "target/archives/$archive" "$work/"
+    path="target/archives/$archive"
+    if [[ "$archive" == *.zip ]]; then
+        (cd target/archives && shasum -a 256 "$archive") | cmp - "$path.sha256"
+        unzip -Z1 "$path" > "$work/contents"
+        printf '%s\n' LICENSE NOTICE palimpsest.exe | cmp - "$work/contents"
+        unzip -p "$path" LICENSE | cmp - LICENSE
+        unzip -p "$path" NOTICE | grep -Fx "palimpsest $version (AGPL-3.0-only)"
+    else
+        tar -tzf "$path" > "$work/contents"
+        printf '%s\n' LICENSE NOTICE palimpsest | cmp - "$work/contents"
+        tar -xOzf "$path" LICENSE | cmp - LICENSE
+        tar -xOzf "$path" NOTICE | grep -Fx "palimpsest $version (AGPL-3.0-only)"
+    fi
+    cp "$path" "$work/"
 done
 rm "$work/contents"
 

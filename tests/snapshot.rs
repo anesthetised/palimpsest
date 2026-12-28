@@ -1,17 +1,12 @@
+mod fixture;
+
+use fixture::private;
 use palimpsest::embedding::{DIM, Embedder, Hashed, Role, Space};
 use palimpsest::{Assessment, Basis, Claim, Confidence, Error, Observation, Store, Write};
 use serde_json::json;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
-
-fn private() -> tempfile::TempDir {
-    tempfile::Builder::new()
-        .permissions(fs::Permissions::from_mode(0o700))
-        .tempdir()
-        .unwrap()
-}
 
 fn report(text: &str) -> Observation {
     Observation {
@@ -269,6 +264,24 @@ fn previous_release_and_candidate_exchange_snapshots_without_opening_each_others
     assert!(upgraded == fs::read(new.join("memory.db")).unwrap());
 }
 
+#[cfg(unix)]
+fn assert_private(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(fs::metadata(path).unwrap().permissions().mode() & 0o077, 0);
+}
+
+#[cfg(windows)]
+fn assert_private(path: &Path) {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
+    let file = fs::File::options()
+        .read(true)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)
+        .unwrap();
+    palimpsest::platform::verify_owner(file.as_raw_handle()).unwrap();
+}
+
 #[test]
 fn offline_cli_and_failed_attempts_preserve_existing_files() {
     let source = private();
@@ -302,14 +315,11 @@ fn offline_cli_and_failed_attempts_preserve_existing_files() {
     };
     run(source.path(), "export");
     let bytes = fs::read(&archive).unwrap();
-    assert_eq!(
-        fs::metadata(&archive).unwrap().permissions().mode() & 0o077,
-        0
-    );
+    assert_private(&archive);
     assert!(Store::export_snapshot(source.path(), &archive).is_err());
     assert_eq!(fs::read(&archive).unwrap(), bytes);
     run(&dest, "restore");
-    assert_eq!(fs::metadata(&dest).unwrap().permissions().mode() & 0o077, 0);
+    assert_private(&dest);
     assert!(Store::restore_snapshot(&archive, &dest, Hashed).is_err());
     let mut restored = Store::open(&dest, Hashed).unwrap();
     assert!(restored.namespace("demo").unwrap().get(&id).is_ok());

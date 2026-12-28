@@ -3,8 +3,7 @@ use palimpsest::{
     Observation, Store,
     embedding::{DIM, Hashed},
 };
-use std::fs::{DirBuilder, File};
-use std::os::unix::fs::DirBuilderExt;
+use std::fs::File;
 use std::path::Path;
 use std::time::Instant;
 use yantrikdb::YantrikDB;
@@ -95,7 +94,7 @@ fn main() -> Result<()> {
     let shared = root.path().join("shared");
     let snapshot = root.path().join("snapshot");
     for dir in [&a, &b] {
-        DirBuilder::new().mode(0o700).create(dir)?;
+        palimpsest::platform::private_dir(dir)?;
     }
     seed(&a, "a", 128)?;
     seed(&b, "b", 896)?;
