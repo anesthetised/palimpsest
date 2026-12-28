@@ -304,6 +304,9 @@ Use `before` for a strict upper bound on recording time. Every request
 reads the current store. Even with a cutoff, later corrections remain
 visible and superseded claims stay out of the results. Use `history` to
 inspect past versions. See the [retrieval decision](docs/adr/0009-temporal-retrieval.md).
+For a worked example of what the store could have shown at an earlier
+date, see the [recording-time experiment](docs/adr/0016-recording-time-views.md).
+It runs offline and leaves the public timeline unchanged.
 
 ## Explore a store
 
