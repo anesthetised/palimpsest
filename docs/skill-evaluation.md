@@ -4,6 +4,8 @@ Can another agent pick up a decision, correct one of its sources and leave
 the next reader enough evidence to explain the change? This exercise uses the
 standard MCP server and fictional messages. It extends the
 [read-only release check](fresh-session.md) to cover the agent's own writes.
+To hold the writes fixed and compare decisions across six independent
+histories, see the [blind reader exercise](decision-evaluation.md).
 
 ## Offline protocol check
 
