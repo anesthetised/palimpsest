@@ -185,6 +185,10 @@ Each observation or distinct claim key counts once toward the limit
   reports the similarity component of YantrikDB's ranking. Even unrelated
   passages can have positive similarity. Check the evidence before answering.
 
+Hits and their links stay within the selected namespace. Other namespaces
+can affect ranking through shared BM25 statistics and vector candidate
+limits. For independent rankings, use [separate stores](docs/namespace-ranking.md).
+
 Observation hits include an ID, excerpt, source label (`origin`) and
 attribution (`reported_by`). Each label over 1024 UTF-8 bytes is returned
 as `null`. Use `get` with the observation ID to read the full report and
