@@ -34,7 +34,8 @@ loads real E5 weights is excluded from this measurement.
 - [All architecture decisions](adr/)
 - [Vector space and offline reindexing](adr/0005-vector-space.md)
 - [Store ownership](adr/0002-store-ownership.md)
-- [Revision, forgetting and erasure](adr/0003-memory-lifecycle.md)
+- [Revision and forgetting](adr/0003-memory-lifecycle.md) and
+  [why permanent erasure remains disabled](adr/0017-erasure-boundary.md)
 - [Memory invariants](../tests/memory.rs), [replay](../tests/replay.rs) and
   [cross-process integration tests](../tests/service.rs)
 - [Generated histories and independent graph checks](graph-contract.md)
