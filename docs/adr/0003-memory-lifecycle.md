@@ -1,6 +1,7 @@
 # ADR 0003 — Revision, reversible forgetting and erasure
 
-**Status** Accepted for the three operations. Physical erasure remains a design task.
+**Status** Accepted for the three operations. [ADR 0017](0017-erasure-boundary.md)
+records the checks that keep physical erasure disabled.
 
 ## Context
 

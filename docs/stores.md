@@ -5,7 +5,10 @@
 Stores are local and unencrypted. Use a private directory owned by the
 current user. Keep the path short enough for `owner.sock`. Namespaces
 share storage and access permissions. Use separate stores for isolation.
-[Forgetting and erasure](adr/0003-memory-lifecycle.md) are still design work.
+[Reversible forgetting](adr/0003-memory-lifecycle.md) is still design work.
+[Permanent erasure](adr/0017-erasure-boundary.md) is disabled. A snapshot
+can restore a report and its write receipt even if the original store no
+longer returns the report.
 
 ## Local owner
 
