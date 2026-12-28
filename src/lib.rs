@@ -3,7 +3,7 @@ pub mod embedding;
 mod store;
 pub use store::{
     CandidateReason, Dependent, EvidenceContext, EvidenceItem, Impact, Namespace, ReviewCandidate,
-    ReviewPage, Store,
+    ReviewPage, Store, VisibilityChange,
 };
 
 use schemars::JsonSchema;
@@ -289,7 +289,7 @@ impl From<yantrikdb::YantrikDbError> for Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::RequestMismatch => f.write_str("request ID already used for a different write"),
+            Self::RequestMismatch => f.write_str("request ID already used and unavailable for this write"),
             Self::IncompatibleStore => f.write_str(
                 "incompatible store. Keep the original intact. Open a copy with the version that \
                  created it. Use a compatible release to export a snapshot and restore into a new directory",

@@ -6,7 +6,6 @@ use crate::embedding::{Embedder, Embedding, Hashed};
 use rustix::process::geteuid;
 use std::collections::HashMap;
 use std::fs::{File, symlink_metadata};
-use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use yantrikdb::YantrikDbError as DbError;
@@ -60,12 +59,10 @@ impl Source {
         let guard = OwnerLock::acquire(guard)?;
         // SQLite immutable mode ignores outstanding WAL and rollback journals.
         // Require a stopped, checkpointed store or a standalone SQLite backup.
+        compatibility::regular(&dir.join("memory.db-shm"))?;
         for name in ["memory.db-wal", "memory.db-journal"] {
-            match symlink_metadata(dir.join(name)) {
-                Err(e) if e.kind() == ErrorKind::NotFound => (),
-                Err(e) => return Err(Error::Io(e)),
-                Ok(m) if m.is_file() && m.len() == 0 => (),
-                Ok(_) => return Err(Error::Invalid("passage source needs a checkpoint")),
+            if compatibility::regular(&dir.join(name))?.is_some_and(|len| len > 0) {
+                return Err(Error::Invalid("passage source needs a checkpoint"));
             }
         }
         let path = dir.canonicalize().map_err(Error::Io)?.join("memory.db");
@@ -88,6 +85,8 @@ impl Source {
         if self.prior.space.as_ref() != Some(&tag) {
             return Err(Error::Embedding("incompatible passage source vector space"));
         }
+        let hidden = super::visibility::hidden(&self.prior.db, "prior")?;
+        let hidden = serde_json::to_string(&hidden).map_err(Error::Metadata)?;
         let generation = self.prior.generation;
         let conn = self.prior.db.conn();
         let mut passages = Passages::default();
@@ -102,17 +101,21 @@ impl Source {
                    AND (embedding_model IS NULL OR embedding_model = ?2)
                    AND typeof(embedding) = 'blob' AND length(embedding) = ?3
                    AND length(CAST(namespace AS BLOB)) + length(CAST(text AS BLOB)) <= ?4
+                   AND rid NOT IN (SELECT value FROM json_each(?6))
                  ORDER BY rowid LIMIT ?5",
                 )
                 .map_err(DbError::from)?;
             let rows = statement
-                .query_map((generation, &tag, width, MAX_INPUT_BYTES, limit), |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, Vec<u8>>(2)?,
-                    ))
-                })
+                .query_map(
+                    (generation, &tag, width, MAX_INPUT_BYTES, limit, &hidden),
+                    |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, Vec<u8>>(2)?,
+                        ))
+                    },
+                )
                 .map_err(DbError::from)?;
             for row in rows {
                 let (namespace, text, bytes) = row.map_err(DbError::from)?;

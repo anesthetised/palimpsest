@@ -31,8 +31,9 @@ two backend versions.
   placement and SQLite statistics. Reject even additional custom indexes.
 - Require backend schema 58 and a canonical, nonnegative active generation.
   Refuse pending erasure or file scrubbing before opening the backend.
-  Every memory must have the Palimpsest source. The only recognized
-  `palimpsest.*` metadata key is the structured vector space marker.
+  Every memory must have the Palimpsest source. Recognize only the
+  structured vector space marker and the optional
+  [visibility marker](0018-reversible-forgetting.md) under `palimpsest.*`.
 - Ordinary opens require the configured encoder to match. Explicit offline
   `reindex` can replace a known space. Reuse requires the same semantic
   space and a fresh destination.

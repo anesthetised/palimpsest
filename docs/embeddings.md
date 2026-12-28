@@ -85,6 +85,8 @@ differs or the destination already contains a database. The source is
 released before `ready`. The destination may have been initialized if
 startup failed. Use a fresh directory to try passage reuse again.
 
+[Hidden observations](stores.md#hide-or-recover-a-record) are excluded
+before the row limit.
 The owner holds up to 8,192 passage vectors in memory, including possible
 matches that you never submit. With E5 this takes up to 12 MiB of vector
 data plus keys and table overhead. Stop the owner to release the table.
@@ -96,8 +98,9 @@ new index. The old store remains intact. See the
 
 Stop the owner first. Use a disposable store or keep a verified backup.
 The [offline rebuild](adr/0005-vector-space.md) covers every namespace,
-including historical versions. Never open a converted store with older
-binaries that predate the space check.
+including historical versions and hidden records. Use a trusted local
+encoder. The count includes only visible records.
+Never open a converted store with binaries that predate the space check.
 
 ```sh
 "$bin" --store "$store" reindex --e5 "$E5_MODEL" "$E5_TOKENIZER" "$E5_RUNTIME"

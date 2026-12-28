@@ -6,6 +6,7 @@ mod recall;
 mod reuse;
 mod review;
 mod snapshot;
+mod visibility;
 use crate::embedding::{Embedder, Embedding, Role};
 use crate::{Assessment, Basis, Change, Claim, Error, Explanation, Observation, ReviewReason};
 use crate::{KeyPage, KeySummary, Record, Write};
@@ -18,6 +19,7 @@ use std::fs::{File, TryLockError};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+pub use visibility::VisibilityChange;
 use yantrikdb::engine::materializer::{AllWorkerGuards, spawn_all_workers};
 use yantrikdb::{
     LinkDirection, LinkType, RecordLink, YantrikDB, YantrikDbError, fact_key::normalize_fact_key,
@@ -51,6 +53,7 @@ enum Metadata {
 pub struct Store {
     // Drop in order: join workers, close the database, then release ownership.
     workers: Option<AllWorkerGuards>,
+    view: Option<visibility::View>,
     db: Arc<YantrikDB>,
     model: Box<dyn Embedder>,
     passages: reuse::Passages,
@@ -91,6 +94,7 @@ impl Store {
         if let Some(source) = source {
             store.passages = source.load(&store)?;
         }
+        store.view = visibility::View::open(&store.db, store.vector_space())?;
         // One serialized writer needs one oplog worker and the vector compactor.
         // Offline reindexing uses acquire directly and must stay exclusive.
         store.workers = Some(spawn_all_workers(&store.db, 1));
@@ -117,6 +121,7 @@ impl Store {
         let db = compatibility::open(dir, space, mode)?;
         Ok(Self {
             workers: None,
+            view: None,
             db: Arc::new(db),
             model: Box::new(model),
             passages: Default::default(),
@@ -129,7 +134,8 @@ impl Store {
             return Err(Error::Invalid("invalid namespace"));
         }
         Ok(Namespace {
-            db: &self.db,
+            canonical: &self.db,
+            view: self.view.as_mut(),
             model: self.model.as_mut(),
             passages: &self.passages,
             name,
@@ -168,7 +174,8 @@ impl Drop for OwnerLock {
 }
 
 pub struct Namespace<'a> {
-    db: &'a YantrikDB,
+    canonical: &'a YantrikDB,
+    view: Option<&'a mut visibility::View>,
     model: &'a mut dyn Embedder,
     passages: &'a reuse::Passages,
     name: &'a str,
@@ -227,10 +234,17 @@ fn corrects() -> LinkType {
 }
 
 impl Namespace<'_> {
+    fn db(&self) -> Result<&YantrikDB> {
+        match &self.view {
+            Some(view) => view.db(),
+            None => Ok(self.canonical),
+        }
+    }
+
     // YantrikDB::get can label a record as used for ranking. Inspecting
     // evidence must not send that signal, even for an out-of-scope ID.
     fn read(&self, id: &str) -> Result<(String, Metadata, f64)> {
-        let conn = self.db.conn();
+        let conn = self.db()?.conn();
         let mut stmt = conn
             .prepare_cached(
                 "SELECT text, metadata, created_at FROM memories
@@ -254,6 +268,7 @@ impl Namespace<'_> {
     }
 
     fn insert(&mut self, text: &str, meta: Metadata, edges: &[RecordLink]) -> Result<String> {
+        self.db()?;
         if text.trim().is_empty() {
             return Err(Error::Invalid("empty record"));
         }
@@ -275,7 +290,7 @@ impl Namespace<'_> {
         };
         // Storage ranking defaults are independent of the author's assessment.
         let write = || {
-            self.db.record_with_links(
+            self.canonical.record_with_links(
                 text,
                 kind,
                 0.5,
@@ -292,11 +307,16 @@ impl Namespace<'_> {
             )
         };
 
-        with_backpressure(write)
+        let id = with_backpressure(write)?;
+        if let Some(view) = &mut self.view {
+            view.append(self.canonical, self.model.space(), &id)?;
+        }
+        Ok(id)
     }
 
     fn lookup_request(&self, request_id: &str) -> Result<Option<(String, String)>> {
-        let connection = self.db.conn();
+        let visible = self.db()?;
+        let connection = self.canonical.conn();
         let mut statement = connection
             .prepare_cached(
                 "SELECT rid, json_extract(metadata, '$.palimpsest_request.digest')
@@ -312,11 +332,28 @@ impl Namespace<'_> {
             .next()
             .transpose()
             .map_err(yantrikdb::YantrikDbError::from)?;
+        if let Some((id, _)) = &prior
+            && self.view.is_some()
+            && !visible
+                .conn()
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM memories WHERE rid=?1
+                    AND json_extract(metadata, '$.palimpsest_request.id') = ?2)",
+                    [id.as_str(), request_id],
+                    |r| r.get::<_, bool>(0),
+                )
+                .map_err(YantrikDbError::from)?
+        {
+            // Reserve the original request without confirming a hidden record
+            // or letting a guessed target be checked against a trimmed link.
+            return Err(Error::RequestMismatch);
+        }
         Ok(prior)
     }
 
     /// Replaying the same logical write returns the original record ID, even
-    /// after a subsequent revision. Failed attempts do not consume the ID.
+    /// after a revision. Suppressed records and links reserve their request
+    /// IDs but reject replay until recovery.
     pub fn write_once(&mut self, request_id: &str, write: Write) -> Result<String> {
         validate_request_id(request_id)?;
         let bytes = serde_json::to_vec(&write).map_err(Error::Metadata)?;
@@ -332,7 +369,8 @@ impl Namespace<'_> {
             };
         }
         let mut writer = Namespace {
-            db: self.db,
+            canonical: self.canonical,
+            view: self.view.as_deref_mut(),
             model: self.model,
             passages: self.passages,
             name: self.name,
@@ -428,7 +466,7 @@ impl Namespace<'_> {
 
     fn write_claim(&mut self, key: &str, expected: &[String], claim: Claim) -> Result<String> {
         let fact_key = fact_key(key)?;
-        let actual = self.db.fact_key_heads(&fact_key, self.name)?;
+        let actual = self.db()?.fact_key_heads(&fact_key, self.name)?;
         if actual.len() != expected.len() || actual.iter().any(|id| !expected.contains(id)) {
             return Err(Error::Conflict { actual });
         }
@@ -512,7 +550,7 @@ impl Namespace<'_> {
                 id: id.into(),
                 recorded_at,
                 current: self
-                    .db
+                    .db()?
                     .fact_key_heads(&fact_key, self.name)?
                     .iter()
                     .any(|head| head == id),
@@ -540,7 +578,7 @@ impl Namespace<'_> {
         // Match fact_key_heads before applying the page limit. Release the
         // connection before resolving the page through the same store owner.
         let mut names = {
-            let conn = self.db.conn();
+            let conn = self.db()?.conn();
             let mut stmt = conn
                 .prepare_cached(
                     "SELECT DISTINCT m.fact_key FROM memories m
@@ -584,7 +622,7 @@ impl Namespace<'_> {
     }
 
     pub fn resolve(&self, key: &str) -> Result<Vec<Explanation>> {
-        self.db
+        self.db()?
             .fact_key_heads(&fact_key(key)?, self.name)?
             .iter()
             .map(|id| self.explain(id))
@@ -593,7 +631,7 @@ impl Namespace<'_> {
 
     fn links(&self, id: &str, dir: LinkDirection, kind: LinkType) -> Result<Vec<String>> {
         Ok(self
-            .db
+            .db()?
             .linked_records(id, dir, Some(&kind))?
             .into_iter()
             .map(|r| r.rid)
@@ -642,7 +680,7 @@ impl Namespace<'_> {
             }
             LinkDirection::Both => unreachable!("directional lookup"),
         };
-        let conn = self.db.conn();
+        let conn = self.db()?.conn();
         let mut stmt = conn
             .prepare_cached(sql)
             .map_err(yantrikdb::YantrikDbError::from)?;

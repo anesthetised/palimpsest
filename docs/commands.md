@@ -14,7 +14,8 @@ Writes read a JSON object from stdin. Memory operations return `{"ok": ...}` or
 
 See [search](search.md) for retrieval modes and limits, [evidence](evidence.md)
 for dependencies and review, and [store operations](stores.md) for
-`init`, `serve`, `reindex`, `export` and `restore`.
+`init`, `serve`, `reindex`, `export`, `restore` and the offline
+[`forget` and `recover` commands](stores.md#hide-or-recover-a-record).
 
 ## Memory operations
 
@@ -48,9 +49,10 @@ The [memory model](adr/0001-memory-model.md) lists the available values.
 
 Use a fresh opaque request ID for each logical write. After a timeout,
 retry the original input with the same ID. Changing the payload under a
-committed ID returns `request_mismatch`. A stale write returns `conflict`
-with the actual version IDs. Reconcile the versions before submitting a
-new write. See [retry semantics](adr/0004-write-replay.md).
+committed ID returns `request_mismatch`. The same error protects a hidden
+record or a hidden outgoing link, even for an exact retry.
+A stale write returns `conflict` with the actual version IDs.
+Reconcile the versions before submitting a new write. See [retry semantics](adr/0004-write-replay.md).
 
 ## Derive a claim
 

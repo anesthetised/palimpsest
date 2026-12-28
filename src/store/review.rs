@@ -50,7 +50,7 @@ impl Namespace<'_> {
             ));
         }
         let mut ids = {
-            let conn = self.db.conn();
+            let conn = self.db()?.conn();
             let mut stmt = conn
                 .prepare_cached(
                     "SELECT m.rid FROM memories m
@@ -167,7 +167,7 @@ impl Namespace<'_> {
 
     // Only a current claim that cites both reports directly covers the pair.
     fn has_summary(&self, a: &str, b: &str) -> Result<bool> {
-        let conn = self.db.conn();
+        let conn = self.db()?.conn();
         let mut stmt = conn
             .prepare_cached(
                 "SELECT EXISTS (

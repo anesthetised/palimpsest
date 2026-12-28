@@ -2,15 +2,17 @@
 //! read-only attachment so exporting cannot trigger an upstream migration.
 mod publish;
 
-use super::{Metadata, Result, Store, edge, fact_key, reuse, validate_request_id};
-use crate::embedding::{Embedder, Embedding, Role};
+use super::{
+    Metadata, Result, Store, edge, fact_key, index, reuse, validate_request_id, visibility,
+};
+use crate::embedding::{Embedder, Embedding, Role, Space};
 use crate::{Assessment, Basis, Error};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
-use yantrikdb::{LinkType, YantrikDbError as DbError, provenance::WriteAdmission};
+use yantrikdb::{LinkType, YantrikDB, YantrikDbError as DbError, provenance::WriteAdmission};
 
 const LIMIT: u64 = 64 * 1024 * 1024;
 const HEADER: &[u8] = b"palimpsest-snapshot-v1\n";
@@ -53,20 +55,45 @@ struct Link {
 
 impl Archive {
     fn read(source: &reuse::Source) -> Result<Self> {
-        let conn = source.prior.db.conn();
+        let db = &source.prior.db;
+        let hidden = visibility::hidden(db, "prior")?;
+        Self::load(db, "prior", &hidden, None)
+    }
+
+    fn load(
+        db: &YantrikDB,
+        schema: &str,
+        hidden: &HashSet<String>,
+        only: Option<&str>,
+    ) -> Result<Self> {
+        let conn = db.conn();
+        let record_filter = if only.is_some() { "WHERE rid = ?1" } else { "" };
+        let link_filter = if only.is_some() {
+            "WHERE source_rid = ?1"
+        } else {
+            ""
+        };
         // Refuse to silently omit unsupported lifecycle states or foreign rows.
         let mut stmt = conn
-            .prepare(
+            .prepare(&format!(
                 "SELECT rid, namespace, text, created_at, metadata, source = 'palimpsest'
                 AND consolidation_status = 'active' AND storage_tier = 'hot' AND erased_at IS NULL
                 AND fact_key IS json_extract(metadata, '$.fact_key')
-             FROM prior.memories ORDER BY rowid",
-            )
+             FROM {schema}.memories {record_filter} ORDER BY rowid"
+            ))
             .map_err(DbError::from)?;
-        let mut rows = stmt.query([]).map_err(DbError::from)?;
+        let mut rows = match only {
+            Some(id) => stmt.query([id]),
+            None => stmt.query([]),
+        }
+        .map_err(DbError::from)?;
         let mut records = Vec::new();
         let mut size = 0;
         while let Some(row) = rows.next().map_err(DbError::from)? {
+            let id: String = row.get(0).map_err(DbError::from)?;
+            if hidden.contains(&id) {
+                continue;
+            }
             if !row.get::<_, bool>(5).map_err(DbError::from)? {
                 return Err(INVALID);
             }
@@ -84,25 +111,32 @@ impl Archive {
                 return Err(INVALID);
             }
             let item = Item {
-                id: row.get(0).map_err(DbError::from)?,
+                id,
                 namespace: row.get(1).map_err(DbError::from)?,
                 text: row.get(2).map_err(DbError::from)?,
                 recorded_at: row.get::<_, f64>(3).map_err(DbError::from)?.to_string(),
                 metadata,
                 receipt,
             };
-            size += serde_json::to_vec(&item).map_err(Error::Metadata)?.len() as u64;
-            if size > LIMIT {
-                return Err(TOO_LARGE);
+            if schema == "prior" {
+                size += serde_json::to_vec(&item).map_err(Error::Metadata)?.len() as u64;
+                if size > LIMIT {
+                    return Err(TOO_LARGE);
+                }
             }
             records.push(item);
         }
         let mut links = Vec::new();
+        let mut trimmed = HashSet::new();
         let mut stmt = conn.prepare(
-            "SELECT source_rid, target_rid, link_type, status = 'active' AND selection_state = 'selected'
-             FROM prior.record_links ORDER BY created_at, rowid"
+            &format!("SELECT source_rid, target_rid, link_type, status = 'active' AND selection_state = 'selected'
+             FROM {schema}.record_links {link_filter} ORDER BY created_at, rowid")
         ).map_err(DbError::from)?;
-        let mut rows = stmt.query([]).map_err(DbError::from)?;
+        let mut rows = match only {
+            Some(id) => stmt.query([id]),
+            None => stmt.query([]),
+        }
+        .map_err(DbError::from)?;
         while let Some(row) = rows.next().map_err(DbError::from)? {
             if !row.get::<_, bool>(3).map_err(DbError::from)? {
                 return Err(INVALID);
@@ -112,11 +146,29 @@ impl Archive {
                 target: row.get(1).map_err(DbError::from)?,
                 kind: row.get(2).map_err(DbError::from)?,
             };
-            size += serde_json::to_vec(&link).map_err(Error::Metadata)?.len() as u64;
-            if size > LIMIT {
-                return Err(TOO_LARGE);
+            if hidden.contains(&link.source) {
+                continue;
+            }
+            if hidden.contains(&link.target) {
+                if !matches!(link.kind.as_str(), "supersedes" | "custom:related_to") {
+                    return Err(Error::IncompatibleStore);
+                }
+                trimmed.insert(link.source);
+                continue;
+            }
+            if schema == "prior" {
+                size += serde_json::to_vec(&link).map_err(Error::Metadata)?.len() as u64;
+                if size > LIMIT {
+                    return Err(TOO_LARGE);
+                }
             }
             links.push(link);
+        }
+        // A digest for the original payload would still attest to a hidden target.
+        for item in &mut records {
+            if trimmed.contains(&item.id) {
+                item.receipt = None;
+            }
         }
         Ok(Self { records, links })
     }
@@ -274,7 +326,18 @@ impl Archive {
         // Restore can exceed the pending operation queue just like ordinary writes.
         // The staging directory was created exclusively by publish::directory.
         let mut store = Store::open(dir, model)?;
-        let tag = serde_json::to_string(&store.vector_space()).map_err(Error::Metadata)?;
+        self.populate(&store.db, store.vector_space(), |item| {
+            Embedding::encode(store.model.as_mut(), Role::Passage, &item.text)
+        })
+    }
+
+    fn populate(
+        &self,
+        db: &YantrikDB,
+        space: Space,
+        mut passage: impl FnMut(&Item) -> Result<Embedding>,
+    ) -> Result<()> {
+        let tag = serde_json::to_string(&space).map_err(Error::Metadata)?;
         for item in &self.records {
             let timestamp = item.time()?;
             let mut metadata = serde_json::to_value(&item.metadata).map_err(Error::Metadata)?;
@@ -286,10 +349,10 @@ impl Archive {
                 Metadata::Observation { .. } => "episodic",
                 Metadata::Claim { .. } => "semantic",
             };
-            let vector = Embedding::encode(store.model.as_mut(), Role::Passage, &item.text)?;
+            let vector = passage(item)?;
             let micros = (timestamp * 1e6).round() as i64;
             super::with_backpressure(|| {
-                store.db.record_with_rid(
+                db.record_with_rid(
                     &item.id,
                     &item.text,
                     kind,
@@ -312,9 +375,7 @@ impl Archive {
             })?;
             // The import API takes microseconds. timeline compares the full REAL.
             if micros as f64 / 1e6 != timestamp {
-                store
-                    .db
-                    .conn()
+                db.conn()
                     .execute(
                         "UPDATE memories SET created_at=?1 WHERE rid=?2",
                         (timestamp, &item.id),
@@ -324,7 +385,7 @@ impl Archive {
         }
         for link in &self.links {
             super::with_backpressure(|| {
-                store.db.link(
+                db.link(
                     &link.source,
                     &edge(&link.target, LinkType::from_str_lenient(&link.kind)),
                 )
@@ -332,6 +393,30 @@ impl Archive {
         }
         Ok(())
     }
+}
+
+/// Build an isolated search index, or append one just-committed visible record.
+/// Keep the original timestamps and vectors, without calling the encoder.
+pub(super) fn project(
+    source: &YantrikDB,
+    db: &YantrikDB,
+    space: Space,
+    hidden: &HashSet<String>,
+    only: Option<&str>,
+) -> Result<()> {
+    let data = Archive::load(source, "main", hidden, only)?;
+    if only.is_some() {
+        if data.records.len() != 1 {
+            return Err(Error::IncompatibleStore);
+        }
+    } else {
+        data.validate()?;
+    }
+    let generation = source.search_generation();
+    data.populate(db, space, |item| {
+        index::read_passage(source, space, generation, &item.namespace, &item.id)?
+            .ok_or(Error::IncompatibleStore)
+    })
 }
 
 impl Item {

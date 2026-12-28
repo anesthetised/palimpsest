@@ -38,11 +38,24 @@ enum Command {
 
 const STORE_HINT: &str = "Pass --store <STORE> before the command.";
 
+#[derive(clap::Args)]
+struct Visibility {
+    /// Exact record ID in this namespace.
+    id: String,
+    /// Apply the change with the token from a matching preview.
+    #[arg(long, value_name = "TOKEN")]
+    confirm: Option<String>,
+}
+
 #[derive(Subcommand)]
 #[command(mut_subcommands = |cmd| cmd.after_help(STORE_HINT))]
 enum Action {
     /// Create a private store directory and initialize the database.
     Init,
+    /// Preview or confirm reversible hiding in a stopped store.
+    Forget(Visibility),
+    /// Preview or confirm recovery of a hidden record in a stopped store.
+    Recover(Visibility),
     /// Export all namespaces from a stopped store to a new archive.
     Export { archive: PathBuf },
     /// Restore all namespaces from an archive into a new store directory.
@@ -172,7 +185,7 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         if args.namespace.is_some() {
             return Err("export and restore apply to all namespaces".into());
         }
-    } else {
+    } else if !matches!(action, Action::Forget(_) | Action::Recover(_)) {
         ipc::private_dir(&dir)?;
     }
     let client = ipc::Client {
@@ -183,6 +196,16 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     let op = match action {
         Action::Init => {
             Store::open(&client.dir, Hashed)?;
+            return Ok(());
+        }
+        Action::Forget(Visibility { id, confirm }) => {
+            let result = Store::forget(&client.dir, &client.namespace, &id, confirm.as_deref())?;
+            println!("{}", serde_json::json!({"ok":result}));
+            return Ok(());
+        }
+        Action::Recover(Visibility { id, confirm }) => {
+            let result = Store::recover(&client.dir, &client.namespace, &id, confirm.as_deref())?;
+            println!("{}", serde_json::json!({"ok":result}));
             return Ok(());
         }
         Action::Export { archive } => {

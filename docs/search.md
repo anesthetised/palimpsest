@@ -133,7 +133,9 @@ Duplicates count toward the input limit.
 - `scores` contains one `{id, similarity}` per available ID in order of
   first appearance. The score is the dot product of normalized vectors.
   Zero and negative values are included. Other records have no effect.
-- `unavailable_ids` lists missing and out-of-scope IDs together.
+- `unavailable_ids` repeats only IDs from the request. Missing,
+  out-of-scope and [hidden](stores.md#hide-or-recover-a-record) IDs
+  share the same outcome.
   `complete` is true when every distinct requested ID has a score.
   Check `namespace` and `generation` before combining batches from the
   same store. An offline reindex changes the generation.

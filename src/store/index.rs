@@ -11,7 +11,7 @@ pub(super) const SET_SPACE: &str =
     "INSERT OR REPLACE INTO meta(key, value) VALUES ('palimpsest.vector_space', ?1)";
 
 // Ordinary writes carry a generation. Reindexed records also carry the space tag.
-fn read_passage(
+pub(super) fn read_passage(
     db: &YantrikDB,
     space: Space,
     generation: u64,
@@ -71,20 +71,24 @@ impl Namespace<'_> {
         if self.model.space() == Hashed.space() {
             return Err(Error::Embedding("scoring needs a semantic encoder"));
         }
-        let generation = self.db.search_generation();
+        let generation = self.canonical.search_generation();
         let query = Embedding::encode(self.model, Role::Query, query)?;
         let mut scores = Vec::new();
         let mut unavailable_ids = Vec::new();
         let mut seen = HashSet::new();
+        let db = self.db()?;
+        let index_generation = db.search_generation();
         for id in ids {
             if !seen.insert(id) {
                 continue;
             }
-            match read_passage(self.db, query.space(), generation, self.name, id)? {
+            match read_passage(db, query.space(), index_generation, self.name, id)? {
                 Some(passage) => scores.push(RecordScore {
                     id: id.clone(),
                     similarity: query.similarity(&passage)?,
                 }),
+                // Only repeat the caller's input. Even a made-up ID must
+                // have the same outcome with or without a visibility index.
                 None => unavailable_ids.push(id.clone()),
             }
         }
@@ -109,10 +113,14 @@ impl Store {
 
     /// Read the stored vector without running inference or exposing other namespaces.
     pub fn passage(&self, namespace: &str, id: &str) -> Result<Embedding> {
+        let db = match &self.view {
+            Some(view) => view.db()?,
+            None => &self.db,
+        };
         read_passage(
-            &self.db,
+            db,
             self.vector_space(),
-            self.db.search_generation(),
+            db.search_generation(),
             namespace,
             id,
         )?
@@ -124,6 +132,7 @@ impl Store {
     pub fn reindex(dir: &Path, model: impl Embedder + 'static) -> Result<usize> {
         let mut store = Self::acquire(dir, model, super::compatibility::Open::Reindex)?;
         let tag = serde_json::to_string(&store.vector_space()).map_err(Error::Metadata)?;
+        let hidden = super::visibility::hidden(&store.db, "main")?;
         let mut conn = store.db.conn();
         let tx = conn.transaction().map_err(DbError::from)?;
         // Only the plain, unchunked records written by Palimpsest are supported.
@@ -168,7 +177,8 @@ impl Store {
                 let (id, text) = row.map_err(DbError::from)?;
                 let vector = Embedding::encode(store.model.as_mut(), Role::Passage, &text)?;
                 let blob: Vec<_> = vector.values.iter().flat_map(|x| x.to_le_bytes()).collect();
-                count += update
+                count += usize::from(!hidden.contains(&id));
+                update
                     .execute((blob, &tag, generation, id))
                     .map_err(DbError::from)?;
             }

@@ -5,7 +5,7 @@
 Stores are local and unencrypted. Use a private directory owned by the
 current user. Keep the path short enough for `owner.sock`. Namespaces
 share storage and access permissions. Use separate stores for isolation.
-[Reversible forgetting](adr/0003-memory-lifecycle.md) is still design work.
+You can [hide a record and recover it later](#hide-or-recover-a-record).
 [Permanent erasure](adr/0017-erasure-boundary.md) is disabled. A snapshot
 can restore a report and its write receipt even if the original store no
 longer returns the report.
@@ -31,6 +31,43 @@ Compare retrieval strategies with the [offline benchmark](retrieval.md).
 In an E5 build, use [offline reindexing](embeddings.md#change-encoders)
 to switch encoders after stopping the owner. Back up the store first.
 The operation covers all namespaces.
+
+## Hide or recover a record
+
+Save the **namespace and record ID** privately first. Stop the owner and
+use the local CLI on a checkpointed store. For example, preview hiding
+one record in the `demo` namespace, inspect `ok.affected`, then use the
+`ok.token` from that preview to confirm.
+
+```sh
+palimpsest --store ./store --namespace demo forget RECORD_ID
+palimpsest --store ./store --namespace demo forget RECORD_ID --confirm TOKEN
+```
+
+To bring it back, get a new token for recovery.
+
+```sh
+palimpsest --store ./store --namespace demo recover RECORD_ID
+palimpsest --store ./store --namespace demo recover RECORD_ID --confirm NEW_TOKEN
+```
+
+The preview shows how many records would change visibility without
+printing their contents or IDs. Confirmation returns `applied: true`.
+Retry the last confirmation if its reply was lost. If the checkpoint
+changed before confirmation, preview again. A running owner blocks both
+commands. MCP clients cannot invoke them.
+
+Dependent claims, earlier versions of hidden claims, corrections and
+objections targeting hidden records also disappear. Independent reports
+and later revisions with visible premises remain. Other hidden sources
+can keep a claim hidden after recovery. If someone created a new claim
+under the same key, check `resolve` for competing versions.
+
+**Keep the original store to allow recovery.** It still contains all
+plaintext and vectors. While records are hidden, startup builds an extra
+in-memory index of visible data. For large stores, start `serve` and wait
+for `ready`. Reindex uses the local encoder on every record and reports
+only the visible count. See [visibility rules](adr/0018-reversible-forgetting.md).
 
 ## Upgrade a store
 
@@ -88,6 +125,11 @@ If export reports that the source needs a checkpoint, pause all clients.
 Run `"$OLD_BIN" --store ./stopped-copy serve --idle-seconds 1` with the original
 encoder options and let it exit on its own. Retry the export. Never delete
 the database journal or WAL to force a snapshot.
+
+Export writes only **visible records**. It omits hidden links and the
+write receipts of records whose outgoing links were trimmed. Restoring
+that archive cannot recover hidden records. Do not replay prior requests
+into the restored copy. Earlier archives may still contain hidden data.
 
 The archive contains private text and write receipts in plaintext. Keep it
 outside the source store. Its checksum detects accidental damage. Restore

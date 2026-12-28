@@ -13,7 +13,7 @@ claims and versions represent.
 | Record a report, derive a claim or retry a write | [CLI commands](commands.md) |
 | Find records by words, time, key or similarity | [Search and browsing](search.md) |
 | Follow corrections, check dependencies or review claims | [Evidence and review](evidence.md) |
-| Start the owner, upgrade, export or restore | [Store management](stores.md) |
+| Run the owner, hide or recover records, upgrade or transfer | [Store management](stores.md) |
 | Set up semantic search and reuse existing vectors | [Local embeddings](embeddings.md) |
 
 ## Evaluations
