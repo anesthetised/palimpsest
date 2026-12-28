@@ -11,6 +11,14 @@ class Palimpsest < Formula
     system "cargo", "install", *std_cargo_args(features: "e5")
   end
 
+  def caveats
+    <<~EOS
+      Upgrading a v0.7.0 store requires an offline transfer.
+      Export a stopped copy with v0.7.0, then restore into a new directory.
+      https://github.com/anesthetised/palimpsest/releases/tag/v0.8.0
+    EOS
+  end
+
   test do
     assert_equal "palimpsest #{version}", shell_output("#{bin}/palimpsest --version").strip
     system bin/"palimpsest", "--store", testpath/"store", "init"

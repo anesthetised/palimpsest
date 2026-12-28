@@ -23,8 +23,9 @@ evidence its author used.
 > [!WARNING]
 > Palimpsest is in early development. Releases may break API compatibility
 > or change the database format. Back up your store before upgrading.
-> To use a v0.7.0 store with this checkout, transfer it into a new
-> directory using a [logical snapshot](docs/stores.md#upgrade-a-store).
+> **Before upgrading from v0.7.0**, stop the owner and export a copy
+> with the old binary. [Restore the snapshot](docs/stores.md#upgrade-a-store)
+> with v0.8.0 into a new directory.
 
 ## Install
 
@@ -33,8 +34,8 @@ brew install anesthetised/tap/palimpsest
 ```
 
 You can also [download a binary or build from source](docs/install.md)
-on macOS and Linux. [Windows x64 and ARM64](docs/install.md#windows)
-are available from source. The default search works offline without model files.
+on macOS, Linux and [Windows](docs/install.md#windows). Each platform
+has x64 and ARM64 builds. The default search works offline without model files.
 [Local E5 embeddings](docs/embeddings.md) are optional.
 
 ## Try a correction

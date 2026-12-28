@@ -82,15 +82,16 @@ only the visible count. See [visibility rules](adr/0018-reversible-forgetting.md
 ## Upgrade a store
 
 **Keep the binary that wrote the store.** Palimpsest v0.7.0 uses backend
-schema 56. This checkout requires schema 58. This build refuses to open,
+schema 56. Palimpsest v0.8.0 requires schema 58. It refuses to open,
 export, reindex or reuse passages from a schema 56 store with
 `incompatible_store`. The [format check](adr/0015-store-compatibility.md)
 prevents an irreversible backend migration.
 
 1. Pause requests, stop the owner and back up the entire stopped store.
    Use a copy for the [snapshot transfer](#move-a-stopped-store).
-2. Export with the old binary. Restore with the new binary into an unused
-   directory. The new index is rebuilt from the snapshot.
+2. Export with the old binary before updating it. Restore with the new
+   binary into an unused directory. The new index is rebuilt from the
+   snapshot. See the [v0.8.0 upgrade steps](releases/v0.8.0.md#upgrading-an-existing-store).
 3. Check current decisions, history, evidence and search before switching
    clients. Start a foreground E5 owner with the intended model options
    before restarting MCP clients.
