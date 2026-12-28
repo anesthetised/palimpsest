@@ -67,6 +67,9 @@ cargo test --locked --workspace --features e5
 cargo test --locked --features e5 --example retrieval
 ```
 
+Keep overall Rust line coverage at or above 90% in Linux CI with E5 enabled.
+Use the unrounded percentage. Preserve the MCP subprocess coverage check.
+
 For encoder changes run the [local E5 integration](docs/embeddings.md)
 when trusted assets are available. Name skipped checks. Keep default
 tests offline. Check [archive CI](.github/workflows/archives.yml) for
