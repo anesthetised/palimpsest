@@ -12,6 +12,9 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  MIN_LINE_COVERAGE: "90"
+
 jobs:
   rust:
     strategy:
@@ -57,10 +60,13 @@ jobs:
       - name: Check line coverage and MCP profile
         if: runner.os == 'Linux'
         run: |
-          jq -e '
+          jq -e --argjson minimum "$MIN_LINE_COVERAGE" '
             .data[0] |
-            if (.totals.lines.percent // 0) < 80 then
-              error("Rust line coverage is below 80%")
+            .totals.lines.percent as $actual |
+            if ($actual | type) != "number" then
+              error("Missing numeric Rust line coverage")
+            elif $actual < $minimum then
+              error("Rust line coverage is \($actual)%, below \($minimum)%")
             elif any(.files[]; (.filename | endswith("src/mcp.rs")) and .summary.lines.covered > 0) then
               true
             else
@@ -88,9 +94,9 @@ jobs:
           if git ls-remote --exit-code origin refs/heads/badges; then
             git pull --ff-only origin badges
           fi
-          jq -n --argjson pct "$COVERAGE" '{
+          jq -n --argjson pct "$COVERAGE" --argjson minimum "$MIN_LINE_COVERAGE" '{
             schemaVersion: 1, label: "Rust coverage", message: "\($pct)%",
-            color: (if $pct >= 80 then "brightgreen" elif $pct >= 60 then "yellow" else "red" end)
+            color: (if $pct >= $minimum then "brightgreen" elif $pct >= 60 then "yellow" else "red" end)
           }' > coverage.json
           git add coverage.json
           git diff --cached --quiet && exit 0

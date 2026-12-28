@@ -61,6 +61,23 @@ fn owner(dir: &Path) -> Process {
     proc
 }
 
+// Unlike the crash tests, let the auto-started owner exit normally so it
+// flushes its coverage profile, including dispatch of CLI and MCP requests.
+fn wait_for_idle_shutdown(path: &Path) {
+    let lock = std::fs::File::open(path.join("owner.lock")).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match lock.try_lock() {
+            Ok(()) => break,
+            Err(std::fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(err) => panic!("waiting for the idle owner to release the store: {err}"),
+        }
+    }
+    assert!(!path.join("owner.sock").exists());
+}
+
 fn cli(dir: &Path, op: &str, data: &Value) -> Value {
     let mut cmd = command(dir, op);
     if let Some(arg) = data.as_str() {
@@ -227,7 +244,6 @@ fn mcp_and_cli_share_request_ids_and_claim_versions() {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     let store = dir.path().join("store");
     let path = store.as_path();
-    let _owner = owner(path);
     let first = cli(path, "observe", &report());
     let mut rpc = mcp(path);
     let tools = rpc(2, "tools/list", json!({}));
@@ -408,6 +424,7 @@ fn mcp_and_cli_share_request_ids_and_claim_versions() {
     let foreign = Command::new(env!("CARGO_BIN_EXE_palimpsest"))
         .arg("--store")
         .arg(path)
+        .args(["--idle-seconds", "1"])
         .args(["--namespace", "other", "get", old.as_str().unwrap()])
         .output()
         .unwrap();
@@ -417,6 +434,8 @@ fn mcp_and_cli_share_request_ids_and_claim_versions() {
         missing
     );
     assert_eq!(missing["error"]["code"], "invalid_input");
+    drop(rpc);
+    wait_for_idle_shutdown(path);
 }
 
 #[test]
@@ -546,11 +565,7 @@ fn competing_clients_share_one_auto_started_owner() {
     assert!(success["ok"]["id"].is_string());
     assert_eq!(conflict["error"]["code"], "conflict");
     assert_eq!(conflict["error"]["actual"], json!([success["ok"]["id"]]));
-    // Wait for idle shutdown before checking the durable outcome.
-    let lock = std::fs::File::open(path.join("owner.lock")).unwrap();
-    lock.lock().unwrap();
-    assert!(!path.join("owner.sock").exists());
-    drop(lock);
+    wait_for_idle_shutdown(&path);
     let _reopened = owner(&path);
     let resolved = cli(&path, "resolve", &json!("plan"));
     let versions = resolved["ok"]["versions"].as_array().unwrap();

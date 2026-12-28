@@ -86,30 +86,79 @@ impl Embedder for E5 {
             .get("last_hidden_state")
             .and_then(|v| v.try_extract_tensor::<f32>().ok())
             .ok_or(Error::Embedding("missing E5 output"))?;
-        if **shape != [1, len as i64, WIDTH as i64] {
-            return Err(Error::Embedding("unexpected E5 output shape"));
-        }
-        // L2 normalization cancels the mean's positive denominator.
-        let mut pooled = vec![0f32; WIDTH];
-        for (row, &mask) in hidden
-            .as_chunks::<WIDTH>()
-            .0
-            .iter()
-            .zip(encoded.get_attention_mask())
-        {
-            if mask != 0 {
-                for (value, x) in pooled.iter_mut().zip(row) {
-                    *value += x;
-                }
+        pool(shape, hidden, encoded.get_attention_mask())
+    }
+}
+
+fn pool(shape: &[i64], hidden: &[f32], mask: &[u32]) -> Result<Vec<f32>, Error> {
+    if shape != [1, mask.len() as i64, WIDTH as i64] {
+        return Err(Error::Embedding("unexpected E5 output shape"));
+    }
+    // L2 normalization cancels the mean's positive denominator.
+    let mut pooled = vec![0f32; WIDTH];
+    for (row, &active) in hidden.as_chunks::<WIDTH>().0.iter().zip(mask) {
+        if active != 0 {
+            for (value, x) in pooled.iter_mut().zip(row) {
+                *value += x;
             }
         }
-        let norm = pooled.iter().map(|x| x * x).sum::<f32>().sqrt();
-        if !norm.is_finite() || norm == 0.0 {
-            return Err(Error::Embedding("invalid E5 output"));
+    }
+    let norm = pooled.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if !norm.is_finite() || norm == 0.0 {
+        return Err(Error::Embedding("invalid E5 output"));
+    }
+    for x in &mut pooled {
+        *x /= norm;
+    }
+    Ok(pooled)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pooling_normalizes_the_sum_of_unmasked_tokens() {
+        let mut rows = [[0.0; WIDTH]; 3];
+        rows[0][0] = 3.0;
+        rows[1].fill(f32::NAN);
+        rows[2][WIDTH - 1] = -4.0;
+
+        let pooled = pool(&[1, 3, WIDTH as i64], rows.as_flattened(), &[1, 0, 1]).unwrap();
+        let mut expected = [0.0; WIDTH];
+        expected[0] = 0.6;
+        expected[WIDTH - 1] = -0.8;
+        assert_eq!(pooled, expected);
+    }
+
+    #[test]
+    fn pooling_rejects_unexpected_batch_length_or_width() {
+        for shape in [[2, 1, WIDTH as i64], [1, 2, WIDTH as i64], [1, 1, 1]] {
+            assert!(matches!(
+                pool(&shape, &[1.0; WIDTH], &[1]),
+                Err(Error::Embedding("unexpected E5 output shape"))
+            ));
         }
-        for x in &mut pooled {
-            *x /= norm;
+    }
+
+    #[test]
+    fn pooling_rejects_cancelling_or_fully_masked_tokens() {
+        let rows = [[1.0; WIDTH], [-1.0; WIDTH], [2.0; WIDTH]];
+        for mask in [[1, 1, 0], [0, 0, 0]] {
+            assert!(matches!(
+                pool(&[1, 3, WIDTH as i64], rows.as_flattened(), &mask),
+                Err(Error::Embedding("invalid E5 output"))
+            ));
         }
-        Ok(pooled)
+    }
+
+    #[test]
+    fn pooling_rejects_nonfinite_norms() {
+        for value in [f32::NAN, f32::INFINITY, f32::MAX] {
+            assert!(matches!(
+                pool(&[1, 1, WIDTH as i64], &[value; WIDTH], &[1]),
+                Err(Error::Embedding("invalid E5 output"))
+            ));
+        }
     }
 }

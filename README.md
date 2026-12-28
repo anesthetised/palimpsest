@@ -481,8 +481,9 @@ See [format and recovery limits](docs/adr/0014-logical-snapshots.md).
 
 ## Design and verification
 
-Linux CI measures line coverage with E5 enabled. It requires at least 80%
-overall and checks that the MCP subprocess recorded coverage. Download the
+Linux CI requires at least **90% overall Rust line coverage** with E5 enabled.
+It checks the unrounded percentage and verifies that the MCP subprocess
+recorded coverage. Download the
 `rust-coverage` artifact from a [CI run](https://github.com/anesthetised/palimpsest/actions/workflows/checks.yml)
 and open `index.html` to inspect individual lines. The optional test that
 loads real E5 weights is excluded from this measurement.
