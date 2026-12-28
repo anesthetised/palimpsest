@@ -58,7 +58,7 @@ impl Archive {
         let mut stmt = conn
             .prepare(
                 "SELECT rid, namespace, text, created_at, metadata, source = 'palimpsest'
-                AND consolidation_status = 'active' AND storage_tier = 'hot'
+                AND consolidation_status = 'active' AND storage_tier = 'hot' AND erased_at IS NULL
                 AND fact_key IS json_extract(metadata, '$.fact_key')
              FROM prior.memories ORDER BY rowid",
             )

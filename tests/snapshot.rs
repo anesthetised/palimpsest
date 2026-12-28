@@ -176,11 +176,11 @@ fn restored_history_evidence_and_receipts_survive_reopening_in_a_new_vector_spac
 }
 
 #[test]
-#[ignore = "requires a trusted local v0.6.0 executable"]
-fn previous_release_and_candidate_can_reopen_disposable_copies() {
-    let previous = std::env::var_os("PALIMPSEST_PREVIOUS").expect("path to v0.6.0");
+#[ignore = "requires a trusted local v0.7.0 executable"]
+fn previous_release_and_candidate_exchange_snapshots_without_opening_each_others_files() {
+    let previous = std::env::var_os("PALIMPSEST_PREVIOUS").expect("path to v0.7.0");
     let version = Command::new(&previous).arg("--version").output().unwrap();
-    assert_eq!(version.stdout, b"palimpsest 0.6.0\n");
+    assert_eq!(version.stdout, b"palimpsest 0.7.0\n");
     let work = private();
     let path = |name: &str| work.path().join(name);
     let run = |dir: &str, args: &[&str]| {
@@ -199,30 +199,74 @@ fn previous_release_and_candidate_can_reopen_disposable_copies() {
     let mut ns = store.namespace("demo").unwrap();
     let report_id = ns.observe(report("Friday"), None).unwrap();
     let id = ns.write_once("request", plan(&report_id)).unwrap();
-    ns.observe(report("Monday"), Some(&report_id)).unwrap();
+    let fix = ns.observe(report("Monday"), Some(&report_id)).unwrap();
     ns.observe_with_links(report("Disputed"), None, Some(&id), None)
         .unwrap();
+    let current = ns
+        .revise(
+            "plan",
+            std::slice::from_ref(&id),
+            claim("Meet Monday", &fix),
+        )
+        .unwrap();
+    let proof = ns.explain(&id).unwrap();
+    assert!(proof.needs_review);
     drop(store);
     Store::export_snapshot(fixture.path(), &path("original")).unwrap();
     run("old", &["restore", "original"]);
     run("old", &["export", "backup"]);
 
-    let mut candidate = Store::open(&path("old"), Hashed).unwrap();
+    let old = path("old");
+    let bytes = || fs::read(old.join("memory.db")).unwrap();
+    let before = bytes();
+    assert!(matches!(
+        Store::open(&old, Hashed),
+        Err(Error::IncompatibleStore)
+    ));
+    assert!(matches!(
+        Store::reindex(&old, Hashed),
+        Err(Error::IncompatibleStore)
+    ));
+    assert!(matches!(
+        Store::export_snapshot(&old, &path("rejected")),
+        Err(Error::IncompatibleStore)
+    ));
+    assert!(!path("rejected").exists());
+    let seed = private();
+    assert!(matches!(
+        Store::open_reusing_passages(seed.path(), Encoder, &old),
+        Err(Error::IncompatibleStore)
+    ));
+    assert!(!seed.path().join("memory.db").exists());
+    assert!(before == bytes());
+
+    let new = path("new");
+    Store::restore_snapshot(&path("backup"), &new, Hashed).unwrap();
+    assert_eq!(Store::reindex(&new, Hashed).unwrap(), 5);
+    let mut candidate = Store::open(&new, Hashed).unwrap();
     let mut ns = candidate.namespace("demo").unwrap();
     assert_eq!(ns.write_once("request", plan(&report_id)).unwrap(), id);
-    assert!(ns.resolve("plan").unwrap()[0].needs_review);
+    assert_eq!(ns.resolve("plan").unwrap()[0].id, current);
+    assert_eq!(ns.history(&current).unwrap(), [current, id.clone()]);
+    assert_eq!(json!(ns.explain(&id).unwrap()), json!(proof));
+    assert!(!ns.recall("Monday", 5, None).unwrap().hits.is_empty());
     drop(candidate);
-    Store::restore_snapshot(&path("backup"), &path("new"), Hashed).unwrap();
-    for dir in ["old", "new"] {
-        // Force a normal open in the old binary. Export alone is read-only.
-        run(dir, &["init"]);
-        let copy = format!("{dir}.snapshot");
-        run(dir, &["export", &copy]);
+    Store::export_snapshot(&new, &path("again")).unwrap();
+    for snapshot in ["backup", "again"] {
         assert_eq!(
-            fs::read(path(&copy)).unwrap(),
+            fs::read(path(snapshot)).unwrap(),
             fs::read(path("original")).unwrap()
         );
     }
+    let upgraded = fs::read(new.join("memory.db")).unwrap();
+    let refused = Command::new(&previous)
+        .arg("--store")
+        .arg(&new)
+        .arg("init")
+        .output()
+        .unwrap();
+    assert_eq!(refused.status.code(), Some(3));
+    assert!(upgraded == fs::read(new.join("memory.db")).unwrap());
 }
 
 #[test]

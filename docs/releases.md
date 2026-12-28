@@ -66,7 +66,7 @@ from the target's Cargo dependency graph, including build and test dependencies.
 Check bundled native code and any additional attribution requirements when
 updating dependencies. For crates that omit upstream files, copy the license and notice into
 `licenses/<crate>-<version>/` from the exact source revision.
-[YantrikDB 0.30.0](https://github.com/yantrikos/yantrikdb/tree/fbaffae9ec5b213de2e44ee07d290d2b45942900)
+[YantrikDB 0.31.0](https://github.com/yantrikos/yantrikdb/tree/1138027af0637d431d904a0873db466c1ef683b9)
 ships without its workspace-level `LICENSE` and `NOTICE`.
 
 Place the archives from all four hosts at the same commit in `target/archives/`.

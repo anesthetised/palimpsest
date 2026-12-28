@@ -11,9 +11,9 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use yantrikdb::{YantrikDB, schema::SCHEMA_VERSION};
 
-// Every released store through v0.6 uses this backend layout. Revisit the
-// reader and the recovery path before changing the pinned dependency.
-const _: () = assert!(SCHEMA_VERSION == 56);
+// Revisit the reader and snapshot recovery path with each backend change.
+// In particular, never give a schema 56 store to the v58 startup migration.
+const _: () = assert!(SCHEMA_VERSION == 58);
 
 #[derive(PartialEq)]
 pub(super) enum Open {
@@ -134,6 +134,9 @@ pub(super) fn inspect(path: &Path, immutable: bool) -> Result<Prior> {
             "SELECT (SELECT value FROM prior.meta WHERE key = 'palimpsest.vector_space') AS tag,
                     (SELECT value FROM prior.meta WHERE key = 'active_generation')
              WHERE (SELECT value FROM prior.meta WHERE key = 'schema_version') = ?1
+               AND NOT EXISTS(SELECT 1 FROM prior.meta
+                              WHERE key IN ('erase_backfill_467', 'erase_scrub_467')
+                                AND value = 'pending')
                AND NOT EXISTS(SELECT 1 FROM prior.meta
                               WHERE key GLOB 'palimpsest.*' AND key != 'palimpsest.vector_space')
                AND NOT EXISTS(SELECT 1 FROM prior.memories

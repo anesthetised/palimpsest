@@ -2241,9 +2241,9 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "yantrikdb"
-version = "0.30.0"
+version = "0.31.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "02ba4930f75075f33bb3c0d433f5ad6ee05a12367b3496addbeaa965c04501ef"
+checksum = "55849a08a07dd8a9fd6d5a5e51cd32150f94fe03b81439bc79836402f7d3a542"
 dependencies = [
  "aes-gcm",
  "arc-swap",
