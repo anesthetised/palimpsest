@@ -476,6 +476,7 @@ loads real E5 weights is excluded from this measurement.
 - [Revision, forgetting and erasure](docs/adr/0003-memory-lifecycle.md)
 - [Memory invariants](tests/memory.rs), [replay](tests/replay.rs) and
   [cross-process integration tests](tests/service.rs)
+- [Generated histories and independent graph checks](docs/graph-contract.md)
 - [Fresh-session release check](docs/fresh-session.md)
 - [Preparing release archives](docs/releases.md)
 

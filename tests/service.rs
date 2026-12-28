@@ -164,6 +164,53 @@ fn mcp(path: &Path) -> impl FnMut(u64, &str, Value) -> Value {
 }
 
 #[test]
+fn lost_cli_revision_replays_over_mcp_after_owner_restart() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let path = dir.path().join("store");
+    let first = owner(&path);
+    let report = cli(&path, "observe", &report());
+    let mut revision = claim(&report["ok"]["id"]);
+    let original = cli(&path, "derive", &revision);
+    let old = &original["ok"]["id"];
+    revision["request_id"] = json!("r3");
+    revision["expected"] = json!([old]);
+    revision["claim"]["text"] = json!("Ship before noon");
+
+    // Discard the entire CLI reply. The exit status confirms commit without
+    // giving the caller an ID to use on the retry.
+    let mut writer = command(&path, "revise")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    serde_json::to_writer(writer.stdin.take().unwrap(), &revision).unwrap();
+    assert!(writer.wait().unwrap().success());
+    drop(first);
+
+    let _second = owner(&path);
+    let before = cli(&path, "resolve", &json!("plan"));
+    let versions = before["ok"]["versions"].as_array().unwrap();
+    assert_eq!(versions.len(), 1);
+    let new = &versions[0]["id"];
+    assert!(new.is_string() && new != old);
+    assert_eq!(versions[0]["claim"], revision["claim"]);
+    let mut rpc = mcp(&path);
+    let mut retry = |id, args| rpc(id, "tools/call", json!({"name":"revise","arguments":args}));
+    assert_eq!(retry(2, revision.clone())["structuredContent"]["id"], *new);
+    let mut changed = revision.clone();
+    changed["claim"]["premises"] = json!([old]);
+    let error = retry(3, changed);
+    assert_eq!(error["isError"], true);
+    assert_eq!(error["structuredContent"]["code"], "request_mismatch");
+    assert_eq!(retry(4, revision)["structuredContent"]["id"], *new);
+    assert_eq!(cli(&path, "resolve", &json!("plan")), before);
+    assert_eq!(
+        cli(&path, "history", new)["ok"]["versions"],
+        json!([new, old])
+    );
+}
+
+#[test]
 fn mcp_and_cli_share_request_ids_and_claim_versions() {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     let store = dir.path().join("store");
@@ -478,19 +525,35 @@ fn competing_clients_share_one_auto_started_owner() {
     let mut right = claim(source);
     right["request_id"] = json!("r3");
     right["claim"]["text"] = json!("Different");
-    let (a, b) = race("derive", left, right);
-    let (success, conflict) = if a.get("ok").is_some() {
-        (a, b)
+    let (a, b) = race("derive", left.clone(), right.clone());
+    let (success, conflict, winner, loser) = if a.get("ok").is_some() {
+        (a, b, left, right)
     } else {
-        (b, a)
+        (b, a, right, left)
     };
     assert!(success["ok"]["id"].is_string());
     assert_eq!(conflict["error"]["code"], "conflict");
     assert_eq!(conflict["error"]["actual"], json!([success["ok"]["id"]]));
-    // Acquire the owner's lock after its idle shutdown before removing the store.
+    // Wait for idle shutdown before checking the durable outcome.
     let lock = std::fs::File::open(path.join("owner.lock")).unwrap();
     lock.lock().unwrap();
     assert!(!path.join("owner.sock").exists());
+    drop(lock);
+    let _reopened = owner(&path);
+    let resolved = cli(&path, "resolve", &json!("plan"));
+    let versions = resolved["ok"]["versions"].as_array().unwrap();
+    assert_eq!(versions.len(), 1);
+    let id = &success["ok"]["id"];
+    assert_eq!(versions[0]["id"], *id);
+    assert_eq!(versions[0]["claim"], winner["claim"]);
+    assert_eq!(cli(&path, "derive", &winner), success);
+    assert_eq!(cli(&path, "derive", &loser), conflict);
+    // The failed attempt left no receipt. Its request ID remains available.
+    let mut fresh = loser;
+    fresh["key"] = json!("alternative");
+    assert!(cli(&path, "derive", &fresh)["ok"]["id"].is_string());
+    assert_eq!(cli(&path, "resolve", &json!("plan")), resolved);
+    assert_eq!(cli(&path, "history", id)["ok"]["versions"], json!([id]));
 }
 
 #[test]
