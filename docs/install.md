@@ -3,8 +3,8 @@
 [Documentation](README.md)
 
 Choose one method. Each works with the [correction example](../README.md#try-a-correction).
-For existing stores, read the [upgrade instructions](stores.md#upgrade-a-store)
-before starting a new binary.
+If you have a v0.7.0 store, [export a copy](stores.md#upgrade-a-store)
+before replacing the old binary or running `brew upgrade`.
 
 ## Homebrew
 
@@ -31,10 +31,10 @@ Choose the archive matching your system.
 Download the matching archive and `checksums.txt` from the same
 [release](https://github.com/anesthetised/palimpsest/releases).
 In an empty directory, verify the checksum before extracting the binary.
-This example uses the Apple Silicon archive for v0.7.0.
+This example uses the Apple Silicon archive for v0.8.0.
 
 ```sh
-archive=palimpsest-v0.7.0-aarch64-apple-darwin.tar.gz
+archive=palimpsest-v0.8.0-aarch64-apple-darwin.tar.gz
 grep -F "  $archive" checksums.txt | shasum -a 256 -c - &&
   tar -xzf "$archive" &&
   ./palimpsest --version
@@ -46,9 +46,10 @@ Put the verified executable on your `PATH` or use `./palimpsest` in the examples
 
 ## Windows
 
-Windows support is new since v0.7.0. Build this checkout with stable Rust,
-the MSVC C++ build tools and the Windows SDK, or use a release that lists
-Windows ZIPs. Choose the native target for your machine.
+Starting with v0.8.0, download the native ZIP for your machine from
+[GitHub Releases](https://github.com/anesthetised/palimpsest/releases).
+For a source build, install stable Rust, the MSVC C++ build tools and
+the Windows SDK.
 
 | Windows | Rust target and ZIP suffix |
 | --- | --- |
