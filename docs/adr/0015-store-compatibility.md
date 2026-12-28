@@ -1,6 +1,6 @@
 # ADR 0015 — Check the store before backend startup
 
-**Status** Implemented for YantrikDB 0.30.0. Supersedes the fallback for
+**Status** Implemented for YantrikDB 0.31.0. Supersedes the fallback for
 unmarked stores in [ADR 0005](0005-vector-space.md).
 
 ## Context
@@ -23,12 +23,14 @@ For owner startup and reindexing with a nonempty WAL, use a normal read-only
 attachment so committed WAL frames count. SQLite can update shared memory
 in that case. Export and passage reuse still require a checkpoint.
 
-Accept the existing format without changing it or rebuilding its index.
+Accept only the current physical format. A logical snapshot bridges the
+two backend versions.
 
 - SQLite application ID and user version are zero. The non-internal schema
   definitions must match the pinned backend in both directions. Ignore page
   placement and SQLite statistics. Reject even additional custom indexes.
-- Require backend schema 56 and a canonical, nonnegative active generation.
+- Require backend schema 58 and a canonical, nonnegative active generation.
+  Refuse pending erasure or file scrubbing before opening the backend.
   Every memory must have the Palimpsest source. The only recognized
   `palimpsest.*` metadata key is the structured vector space marker.
 - Ordinary opens require the configured encoder to match. Explicit offline
@@ -45,6 +47,24 @@ MCP auto-start. A socket protocol mismatch remains `incompatible_owner`.
 These checks identify the layout. They neither authenticate the file nor
 validate every record during normal startup.
 
+## Crossing the schema boundary
+
+Palimpsest v0.7.0 uses schema 56. [YantrikDB 0.31.0](https://github.com/yantrikos/yantrikdb/releases/tag/v0.31.0)
+can renumber operations for sync, remove the content of previously
+forgotten records and rewrite an existing database on first open.
+Even a file stamped 58 may have unfinished work. The
+[startup routine](https://github.com/yantrikos/yantrikdb/blob/1138027af0637d431d904a0873db466c1ef683b9/crates/yantrikdb-core/src/engine/erase.rs)
+can resume when `erase_backfill_467` or `erase_scrub_467` is pending.
+The same preflight check applies to owner startup, offline reindex,
+export and passage reuse. Snapshot export also rejects records with
+`erased_at` set.
+
+The [logical format](0014-logical-snapshots.md) stays at version 1.
+The socket contract stays at revision 1. A v0.7.0 owner can still serve a
+new client from the old store, so stop all writers before making the copy.
+The backend's destructive `forget` cannot implement
+[reversible forgetting](0003-memory-lifecycle.md).
+
 ## Upgrade and rollback
 
 1. Stop all clients and the original owner. Retain the entire original.
@@ -60,8 +80,8 @@ validate every record during normal startup.
    as described in ADR 0014. Retry to an unused path.
 3. Before any new writes, rollback means pointing the original binary at
    the untouched original. After new writes, preserve both stores and
-   reconcile them before switching. Older binaries cannot enforce this
-   guard. Reopening with v0.6.0 is tested only for this unchanged layout.
+   reconcile them before switching. Binaries before v0.7.0 lack this
+   format check. Never point them at a new database.
 
 A future dependency upgrade must explicitly review the schema pin, data
 that migrations might discard, and the snapshot readers on both sides.
@@ -71,9 +91,9 @@ and schema comparison apply once per open.
 [Refusal tests](../../tests/compatibility.rs) check database and WAL bytes.
 [Snapshot tests](../../tests/snapshot.rs) interrupt reconstruction, retry
 and compare the resulting graph. Run the cross-release test separately
-with a trusted v0.6.0 binary.
+with a trusted v0.7.0 binary.
 
 ```sh
-PALIMPSEST_PREVIOUS=/absolute/path/to/palimpsest-v0.6.0 \
+PALIMPSEST_PREVIOUS=/absolute/path/to/palimpsest-v0.7.0 \
   cargo test --locked --test snapshot previous_release_and_candidate -- --ignored
 ```

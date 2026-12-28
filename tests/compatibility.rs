@@ -92,7 +92,7 @@ fn a_foreign_database_is_never_initialized_even_with_lookalike_metadata() {
     let db = edit(
         dir.path(),
         "CREATE TABLE fixture.meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-         INSERT INTO fixture.meta VALUES ('schema_version','56'),('active_generation','0');",
+         INSERT INTO fixture.meta VALUES ('schema_version','58'),('active_generation','0');",
     );
     db.conn()
         .execute(
@@ -109,9 +109,12 @@ fn reject_unknown_versions_and_changed_layout_before_writing_any_page() {
     let source = private();
     populated(source.path());
     for sql in [
+        "UPDATE fixture.meta SET value = '59' WHERE key = 'schema_version'",
         "UPDATE fixture.meta SET value = '57' WHERE key = 'schema_version'",
-        "UPDATE fixture.meta SET value = '55' WHERE key = 'schema_version'",
-        "UPDATE fixture.meta SET value = '056' WHERE key = 'schema_version'",
+        "UPDATE fixture.meta SET value = '56' WHERE key = 'schema_version'",
+        "UPDATE fixture.meta SET value = '058' WHERE key = 'schema_version'",
+        "INSERT INTO fixture.meta VALUES ('erase_backfill_467','pending')",
+        "INSERT INTO fixture.meta VALUES ('erase_scrub_467','pending')",
         "DELETE FROM fixture.meta WHERE key = 'schema_version'",
         "DELETE FROM fixture.meta WHERE key = 'active_generation'",
         "UPDATE fixture.meta SET value = '01' WHERE key = 'active_generation'",
@@ -199,6 +202,7 @@ fn recovery_never_drops_unsupported_records() {
         "source = 'external'",
         "storage_tier = 'cold'",
         "consolidation_status = 'tombstoned'",
+        "erased_at = 123",
         "metadata = json_set(metadata, '$.unknown', 1)",
     ] {
         let dir = private();

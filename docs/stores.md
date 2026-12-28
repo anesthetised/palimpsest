@@ -31,10 +31,27 @@ The operation covers all namespaces.
 
 ## Upgrade a store
 
-Pause requests and stop the old foreground owner or let the background
-owner exit. Back up the stopped store and check the release notes before
-upgrading. Restart a foreground E5 owner with the original model options,
-then restart MCP clients with the new binary.
+**Keep the binary that wrote the store.** Palimpsest v0.7.0 uses backend
+schema 56. This checkout requires schema 58. This build refuses to open,
+export, reindex or reuse passages from a schema 56 store with
+`incompatible_store`. The [format check](adr/0015-store-compatibility.md)
+prevents an irreversible backend migration.
+
+1. Pause requests, stop the owner and back up the entire stopped store.
+   Use a copy for the [snapshot transfer](#move-a-stopped-store).
+2. Export with the old binary. Restore with the new binary into an unused
+   directory. The new index is rebuilt from the snapshot.
+3. Check current decisions, history, evidence and search before switching
+   clients. Start a foreground E5 owner with the intended model options
+   before restarting MCP clients.
+4. To roll back before any new writes, use the original binary and original
+   store. After new writes, keep both stores and reconcile the changes first.
+
+### Connection compatibility
+
+The socket protocol alone cannot tell you which database you are using.
+A running v0.7.0 owner can handle requests from a new client against the old
+store. Stop the owner before switching versions.
 
 Published releases through v0.5.0 use an unversioned socket protocol.
 Mixing one of those binaries with a versioned peer fails before the
@@ -42,10 +59,8 @@ operation runs. The CLI and MCP report `incompatible_owner` with restart
 instructions and the owner's release when known. Pause retries while
 waiting for idle shutdown. Each connection resets the idle timer.
 
-Starting with v0.7.0, the owner [checks the database format](adr/0015-store-compatibility.md)
-before backend startup. Standard v0.6.0 stores using the same encoder need
-no migration or reindexing. Restart the owner to enable the check. See the
-[upgrade notes](releases/v0.7.0.md) for CLI exit codes and Rust API changes.
+The [v0.7.0 upgrade notes](releases/v0.7.0.md) apply to the move from
+v0.6.0 to v0.7.0, which kept the same database layout.
 
 If you see `incompatible_store`, keep the original intact.
 Use a compatible release on a stopped copy to [export and restore](#move-a-stopped-store)
@@ -57,15 +72,17 @@ stop and retain the copy. Never force a downgrade or change format markers.
 
 Starting with v0.6.0, use `export` and `restore` offline. Stop the owner cleanly
 and choose new paths under a trusted local directory. Both commands cover
-**all namespaces** and print the number of records on success.
+**all namespaces** and print the number of records on success. Set
+`OLD_BIN` to the executable that wrote the store and `NEW_BIN` to the
+destination version. For a move within one version, use the same path for both.
 
 ```sh
-palimpsest --store ./original export ./memory.snapshot
-palimpsest --store ./restored restore ./memory.snapshot
+"$OLD_BIN" --store ./stopped-copy export ./memory.snapshot
+"$NEW_BIN" --store ./restored restore ./memory.snapshot
 ```
 
 If export reports that the source needs a checkpoint, pause all clients.
-Run `palimpsest --store ./original serve --idle-seconds 1` with the original
+Run `"$OLD_BIN" --store ./stopped-copy serve --idle-seconds 1` with the original
 encoder options and let it exit on its own. Retry the export. Never delete
 the database journal or WAL to force a snapshot.
 

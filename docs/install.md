@@ -46,7 +46,7 @@ Put the verified executable on your `PATH` or use `./palimpsest` in the examples
 
 ## Build from source
 
-Use stable Rust on macOS or Linux. The build pins [YantrikDB 0.30.0](https://crates.io/crates/yantrikdb/0.30.0)
+Use stable Rust on macOS or Linux. The build pins [YantrikDB 0.31.0](https://crates.io/crates/yantrikdb/0.31.0)
 for [atomic linked writes](https://github.com/yantrikos/yantrikdb/pull/424)
 and [indexed head lookups](https://github.com/yantrikos/yantrikdb/pull/425).
 

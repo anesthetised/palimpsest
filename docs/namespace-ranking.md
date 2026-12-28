@@ -26,7 +26,7 @@ Semantic recall also drops nonpositive similarities. Neither a full page
 nor a short one certifies exhaustive retrieval. A preview's `complete`
 flag describes that preview alone.
 
-With YantrikDB 0.30.0 defaults, the initial vector search requests up to
+With YantrikDB 0.31.0 defaults, the initial vector search requests up to
 20 times that candidate budget across the store. If fewer than half of
 the requested pool (bounded by index size) survive filtering, the backend
 can score the remaining eligible namespace records directly. It skips
@@ -76,8 +76,8 @@ The local index and separate A store returned identical IDs, raw snippets
 and BM25 values for all 15 candidates at a hit limit of five. The shared
 index chose a different first hit, so its timing is context only.
 
-Ranges from three fresh release runs on Apple M1 Max, macOS arm64,
-Rust 1.100.1. Each configuration ran one warm-up and 200 timed executions
+Ranges from three fresh release runs with YantrikDB 0.30.0 on Apple M1 Max,
+macOS arm64, Rust 1.100.1. Each configuration ran one warm-up and 200 timed executions
 of the same prepared query per run. Other build activity made tail latency
 noisy. Storage counts logical SQLite pages across both namespaces, excluding
 journals, model files and owner memory.

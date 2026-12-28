@@ -23,7 +23,8 @@ evidence its author used.
 > [!WARNING]
 > Palimpsest is in early development. Releases may break API compatibility
 > or change the database format. Back up your store before upgrading.
-> Some upgrades may require rebuilding it from the original sources.
+> To use a v0.7.0 store with this checkout, transfer it into a new
+> directory using a [logical snapshot](docs/stores.md#upgrade-a-store).
 
 ## Install
 
