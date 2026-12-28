@@ -22,7 +22,7 @@ pub(super) enum Open {
     Reindex,
 }
 
-fn regular(path: &Path) -> Result<Option<u64>> {
+pub(super) fn regular(path: &Path) -> Result<Option<u64>> {
     match fs::symlink_metadata(path) {
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
         Err(e) => Err(Error::Io(e)),
@@ -138,7 +138,7 @@ pub(super) fn inspect(path: &Path, immutable: bool) -> Result<Prior> {
                               WHERE key IN ('erase_backfill_467', 'erase_scrub_467')
                                 AND value = 'pending')
                AND NOT EXISTS(SELECT 1 FROM prior.meta
-                              WHERE key GLOB 'palimpsest.*' AND key != 'palimpsest.vector_space')
+                              WHERE key GLOB 'palimpsest.*' AND key NOT IN ('palimpsest.vector_space', 'palimpsest.visibility.v1'))
                AND NOT EXISTS(SELECT 1 FROM prior.memories
                               WHERE source < 'palimpsest' OR source > 'palimpsest')
                AND ((tag IS NULL AND EXISTS (SELECT 1 FROM prior.memories))

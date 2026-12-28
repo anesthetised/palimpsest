@@ -211,9 +211,11 @@ impl Namespace<'_> {
             };
             let (text, meta, _) = self.read(&id)?;
             let current = match meta {
-                Metadata::Claim { fact_key, .. } => {
-                    Some(self.db.fact_key_heads(&fact_key, self.name)?.contains(&id))
-                }
+                Metadata::Claim { fact_key, .. } => Some(
+                    self.db()?
+                        .fact_key_heads(&fact_key, self.name)?
+                        .contains(&id),
+                ),
                 Metadata::Observation { .. } => {
                     let remaining = MAX_ITEMS - items.len();
                     if queue.len() < remaining && expanded.insert(id.clone()) {
@@ -259,7 +261,7 @@ impl Namespace<'_> {
             ));
         }
         let expression = words.into_iter().collect::<Vec<_>>().join(" OR ");
-        let conn = self.db.conn();
+        let conn = self.db()?.conn();
         let mut stmt = conn
             .prepare_cached(
                 "SELECT m.rid, snippet(memories_fts, 0, char(31), '', '…', 24)
@@ -294,7 +296,7 @@ impl Namespace<'_> {
             .top_k(budget)
             .skip_reinforce();
         Ok(self
-            .db
+            .db()?
             .query(request)?
             .into_iter()
             .filter(|r| r.scores.similarity > 0.0)

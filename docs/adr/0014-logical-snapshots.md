@@ -17,8 +17,11 @@ checkpointed, immutable attachment. No encoder or normal owner startup is
 needed. A nonempty WAL or rollback journal requires a clean shutdown with
 a compatible owner. Never remove those files to force an export.
 
-Transfer all namespaces together. Version 1 accepts active hot records
-written by Palimpsest and active selected links. Reject other lifecycle
+Transfer the visible graph of all namespaces together. Under
+[ADR 0018](0018-reversible-forgetting.md), omit hidden records, links to
+them and request receipts for records with trimmed outgoing links.
+Version 1 accepts active hot records written by Palimpsest and active
+selected links. Reject other lifecycle
 states, unknown metadata and unsupported link types. The archive is a
 UTF-8 file comprising the line `palimpsest-snapshot-v1`, a second line
 containing the lowercase BLAKE3 checksum of the remaining bytes, then one

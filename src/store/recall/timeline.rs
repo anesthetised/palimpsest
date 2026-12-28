@@ -43,7 +43,7 @@ impl Namespace<'_> {
              ORDER BY m.created_at DESC, m.rid DESC LIMIT ?5"
         );
         let mut rows = {
-            let conn = self.db.conn();
+            let conn = self.db()?.conn();
             let mut stmt = conn.prepare_cached(&sql).map_err(DbError::from)?;
             let rows = stmt
                 .query_map(

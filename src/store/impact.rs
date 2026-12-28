@@ -73,7 +73,7 @@ impl Namespace<'_> {
 
                 // Historical versions can still be premises of current claims.
                 if !self
-                    .db
+                    .db()?
                     .fact_key_heads(&fact_key, self.name)?
                     .contains(&source)
                 {

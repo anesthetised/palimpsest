@@ -208,7 +208,7 @@ impl Namespace<'_> {
                     .ok_or(Error::IncompleteTraversal)?;
                 EvidenceItem::Claim {
                     current: self
-                        .db
+                        .db()?
                         .fact_key_heads(&fact_key, self.name)?
                         .iter()
                         .any(|head| head == id),
