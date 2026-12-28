@@ -1,5 +1,5 @@
 use crate::command::{Reply, Request};
-use palimpsest::Store;
+use palimpsest::{Error, Store};
 use rustix::process::geteuid;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -12,6 +12,7 @@ use std::{
     },
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::mpsc,
     time::Duration,
 };
 use tokio::{
@@ -21,6 +22,9 @@ use tokio::{
 };
 
 const MAX: usize = 1024 * 1024;
+// Only the spawned child reports this status. A competing starter that lost
+// ownership must keep waiting for the winning owner as usual.
+pub const INCOMPATIBLE_STORE: u8 = 3;
 const WAIT: Duration = Duration::from_secs(10);
 
 // Each revision guarantees the full operation set and its semantics (ADR 0013).
@@ -171,17 +175,22 @@ pub struct Client {
 }
 
 impl Client {
-    async fn connect(&self) -> io::Result<UnixStream> {
+    // None means our owner refused the store before binding a socket.
+    async fn connect(&self) -> io::Result<Option<UnixStream>> {
         let socket = self.dir.join("owner.sock");
-        let mut started = false;
+        let mut refused: Option<mpsc::Receiver<()>> = None;
         loop {
             match UnixStream::connect(&socket).await {
-                Ok(stream) => return verified(stream),
+                Ok(stream) => return verified(stream).map(Some),
                 Err(e)
                     if matches!(e.kind(), ErrorKind::ConnectionRefused | ErrorKind::NotFound) => {}
                 Err(e) => return Err(e),
             }
-            if !started {
+            if let Some(refused) = &refused {
+                if refused.try_recv().is_ok() {
+                    return Ok(None);
+                }
+            } else {
                 let mut child = Command::new(std::env::current_exe()?)
                     .arg("--store")
                     .arg(&self.dir)
@@ -192,10 +201,15 @@ impl Client {
                     .stderr(Stdio::null())
                     .process_group(0)
                     .spawn()?;
+                let (tx, rx) = mpsc::channel();
                 std::thread::spawn(move || {
-                    let _ = child.wait();
+                    if let Ok(status) = child.wait()
+                        && status.code() == Some(i32::from(INCOMPATIBLE_STORE))
+                    {
+                        let _ = tx.send(());
+                    }
                 });
-                started = true;
+                refused = Some(rx);
             }
             sleep(Duration::from_millis(25)).await;
         }
@@ -210,7 +224,10 @@ impl Client {
             return Err(ErrorKind::InvalidInput.into());
         }
         timeout(WAIT, async {
-            let mut stream = BufReader::new(self.connect().await?);
+            let Some(stream) = self.connect().await? else {
+                return Ok(Error::IncompatibleStore.into());
+            };
+            let mut stream = BufReader::new(stream);
             stream
                 .write_all(&frame(&ClientHello { protocol: PROTOCOL })?)
                 .await?;

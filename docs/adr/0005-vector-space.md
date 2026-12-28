@@ -13,9 +13,10 @@ a model download registry. Palimpsest requires explicit local artifacts.
 
 The owner holds one encoder shared by all namespaces. Its provider, revision,
 preprocessing and dimensions identify the space in the database metadata.
-Opening a store with a different encoder fails. Treat populated stores from
-the original CLI without a space marker as hashed. A new empty store takes
-the identity of its first encoder.
+Opening a store with a different encoder fails. A new store takes the
+identity of its first encoder. [ADR 0015](0015-store-compatibility.md)
+replaces the original assumption that unmarked records were hashed.
+Recover supported unmarked records by logical export and restore.
 
 Callers supply the encoder to `Store::open`. Writes take the text and
 evidence directly. Only the owner computes the passage vector, after checking

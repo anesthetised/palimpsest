@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
-use yantrikdb::{LinkType, YantrikDB, YantrikDbError as DbError, provenance::WriteAdmission};
+use yantrikdb::{LinkType, YantrikDbError as DbError, provenance::WriteAdmission};
 
 const LIMIT: u64 = 64 * 1024 * 1024;
 const HEADER: &[u8] = b"palimpsest-snapshot-v1\n";
@@ -53,10 +53,7 @@ struct Link {
 
 impl Archive {
     fn read(source: &reuse::Source) -> Result<Self> {
-        let scratch = YantrikDB::new(":memory:", 1)?;
-        let conn = scratch.conn();
-        conn.execute("ATTACH DATABASE ?1 AS prior", [&source.uri])
-            .map_err(DbError::from)?;
+        let conn = source.prior.db.conn();
         // Refuse to silently omit unsupported lifecycle states or foreign rows.
         let mut stmt = conn
             .prepare(

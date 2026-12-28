@@ -1,11 +1,10 @@
 //! An optional, bounded seed for a new index. The old database is never
 //! opened by YantrikDB, which would run migrations and start recovery.
-use super::{OwnerLock, Result, Store, index};
+use super::{OwnerLock, Result, Store, compatibility, index};
 use crate::Error;
 use crate::embedding::{Embedder, Embedding, Hashed};
 use rustix::process::geteuid;
 use std::collections::HashMap;
-use std::fmt::Write;
 use std::fs::{File, symlink_metadata};
 use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt;
@@ -38,24 +37,8 @@ impl Passages {
 }
 
 pub(super) struct Source {
-    pub(super) uri: String,
+    pub(super) prior: compatibility::Prior,
     _lock: OwnerLock,
-}
-
-pub(super) fn require_new_database(dir: &Path) -> Result<()> {
-    for name in [
-        "memory.db",
-        "memory.db-wal",
-        "memory.db-shm",
-        "memory.db-journal",
-    ] {
-        match symlink_metadata(dir.join(name)) {
-            Err(e) if e.kind() == ErrorKind::NotFound => (),
-            Err(e) => return Err(Error::Io(e)),
-            Ok(_) => return Err(Error::Invalid("passage reuse requires a new database")),
-        }
-    }
-    Ok(())
 }
 
 impl Source {
@@ -86,16 +69,10 @@ impl Source {
             }
         }
         let path = dir.canonicalize().map_err(Error::Io)?.join("memory.db");
-        let mut uri = String::from("file:");
-        for &byte in path.as_os_str().as_encoded_bytes() {
-            if byte.is_ascii_alphanumeric() || b"/._-".contains(&byte) {
-                uri.push(byte as char);
-            } else {
-                write!(uri, "%{byte:02X}").unwrap();
-            }
-        }
-        uri.push_str("?mode=ro&immutable=1");
-        Ok(Self { uri, _lock: guard })
+        Ok(Self {
+            prior: compatibility::inspect(&path, true)?,
+            _lock: guard,
+        })
     }
 
     pub(super) fn load(self, store: &Store) -> Result<Passages> {
@@ -108,25 +85,11 @@ impl Source {
         let width = space.dimensions * 4;
         let limit = MAX_ROWS.min(MAX_VECTOR_BYTES / width);
         let tag = serde_json::to_string(&space).map_err(Error::Metadata)?;
-        // Before the owner starts, use the same connection for the entire
-        // attachment. On failure open_inner drops the destination connection.
-        let conn = store.db.conn();
-        conn.execute("ATTACH DATABASE ?1 AS prior", [&self.uri])
-            .map_err(DbError::from)?;
-        let (compatible, generation) = conn
-            .query_row(
-                "SELECT (SELECT value FROM prior.meta WHERE key = 'palimpsest.vector_space') IS ?1,
-                    (SELECT value FROM prior.meta WHERE key = 'active_generation')",
-                [&tag],
-                |row| Ok((row.get::<_, bool>(0)?, row.get::<_, String>(1)?)),
-            )
-            .map_err(DbError::from)?;
-        if !compatible {
+        if self.prior.space.as_ref() != Some(&tag) {
             return Err(Error::Embedding("incompatible passage source vector space"));
         }
-        let generation = generation
-            .parse::<u64>()
-            .map_err(|_| Error::Embedding("invalid passage source generation"))?;
+        let generation = self.prior.generation;
+        let conn = self.prior.db.conn();
         let mut passages = Passages::default();
         {
             // Stream in physical order so SQLite never sorts source text and vectors.
@@ -158,8 +121,6 @@ impl Source {
                 }
             }
         }
-        conn.execute("DETACH DATABASE prior", [])
-            .map_err(DbError::from)?;
         Ok(passages)
     }
 }

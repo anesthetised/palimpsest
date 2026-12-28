@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use yantrikdb::{YantrikDB, YantrikDbError as DbError};
 
-const SET_SPACE: &str =
+pub(super) const SET_SPACE: &str =
     "INSERT OR REPLACE INTO meta(key, value) VALUES ('palimpsest.vector_space', ?1)";
 
 // Ordinary writes carry a generation. Reindexed records also carry the space tag.
@@ -103,32 +103,6 @@ impl Store {
         self.model.space()
     }
 
-    pub(super) fn check_space(&self) -> Result<()> {
-        let conn = self.db.conn();
-        let wanted = serde_json::to_string(&self.vector_space()).map_err(Error::Metadata)?;
-        let (stored, populated) = conn
-            .query_row(
-                "SELECT (SELECT value FROM meta WHERE key = 'palimpsest.vector_space'),
-                    EXISTS(SELECT 1 FROM memories)",
-                [],
-                |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, bool>(1)?)),
-            )
-            .map_err(DbError::from)?;
-        let compatible = match &stored {
-            Some(tag) => *tag == wanted,
-            None => !populated || self.vector_space() == Hashed.space(),
-        };
-        if !compatible {
-            return Err(Error::Embedding(
-                "vector space mismatch. Use the original encoder or run reindex",
-            ));
-        }
-        if stored.is_none() {
-            conn.execute(SET_SPACE, [wanted]).map_err(DbError::from)?;
-        }
-        Ok(())
-    }
-
     pub fn embed_query(&mut self, text: &str) -> Result<Embedding> {
         Embedding::encode(self.model.as_mut(), Role::Query, text)
     }
@@ -148,7 +122,7 @@ impl Store {
     /// Rebuild all namespaces, including superseded versions. A failed
     /// inference or an interrupted transaction leaves the original space intact.
     pub fn reindex(dir: &Path, model: impl Embedder + 'static) -> Result<usize> {
-        let mut store = Self::acquire(dir, model, false)?;
+        let mut store = Self::acquire(dir, model, super::compatibility::Open::Reindex)?;
         let tag = serde_json::to_string(&store.vector_space()).map_err(Error::Metadata)?;
         let mut conn = store.db.conn();
         let tx = conn.transaction().map_err(DbError::from)?;
