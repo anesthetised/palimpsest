@@ -1,5 +1,8 @@
 //! Test-only recording-time experiment. Compare a projection of a complete
 //! graph with ordinary public reads of independently written prefix stores.
+mod fixture;
+
+use fixture::private;
 use palimpsest::embedding::{DIM, Hashed};
 use palimpsest::{Assessment, Change, Claim, Namespace, Observation, RecallHit, Record, Store};
 use std::collections::{BTreeMap, BTreeSet};
@@ -59,7 +62,7 @@ const HISTORY: &[(i64, Name, Event)] = &[
 ];
 
 fn prefix<T>(through: i64, read: impl FnOnce(&Namespace<'_>, &Ids) -> T) -> T {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private();
     let mut store = Store::open(dir.path(), Hashed).unwrap();
     let mut ns = store.namespace("terminal").unwrap();
     let mut ids = Ids::new();

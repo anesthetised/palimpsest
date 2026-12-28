@@ -126,6 +126,15 @@ impl Metrics {
     }
 }
 
+fn temporary_store(
+    dir: &tempfile::TempDir,
+    encoder: impl palimpsest::embedding::Embedder + 'static,
+) -> Result<Store, Box<dyn std::error::Error>> {
+    let path = dir.path().join("store");
+    palimpsest::platform::private_dir(&path)?;
+    Ok(Store::open(&path, encoder)?)
+}
+
 fn load_e5() -> Result<E5, Box<dyn std::error::Error>> {
     let path = |name| std::env::var_os(name).map(PathBuf::from).ok_or(name);
     Ok(E5::load(
@@ -148,7 +157,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let model = load_e5()?;
     let dir = tempfile::tempdir()?;
-    let mut store = Store::open(dir.path(), model)?;
+    let mut store = crate::temporary_store(&dir, model)?;
     let space = store.vector_space();
     let mut ns = store.namespace("synthetic")?;
     let labels = fixture::seed(&mut ns)?;
@@ -225,7 +234,7 @@ const BUDGETS: [usize; 3] = [256, rank::BYTES, 512];
 fn budget() -> Result<(), Box<dyn std::error::Error>> {
     for split in ["dev", "held-out", "cases"] {
         let dir = tempfile::tempdir()?;
-        let mut store = Store::open(dir.path(), palimpsest::embedding::Hashed)?;
+        let mut store = crate::temporary_store(&dir, palimpsest::embedding::Hashed)?;
         let mut space = store.namespace("synthetic")?;
         let labels = if split == "cases" {
             fixture::seed_cases(&mut space)?
@@ -268,7 +277,7 @@ mod tests {
     #[test]
     fn splits_use_distinct_evidence_and_scoring_credits_each_source_once() {
         let dir = tempfile::tempdir().unwrap();
-        let mut store = Store::open(dir.path(), Hashed).unwrap();
+        let mut store = crate::temporary_store(&dir, Hashed).unwrap();
         let mut ns = store.namespace("synthetic").unwrap();
         let labels = fixture::seed(&mut ns).unwrap();
         let origins = |split| {
@@ -300,7 +309,7 @@ mod tests {
     #[test]
     fn only_current_evidence_can_cover_facts_and_empty_has_its_own_denominator() {
         let dir = tempfile::tempdir().unwrap();
-        let mut store = Store::open(dir.path(), Hashed).unwrap();
+        let mut store = crate::temporary_store(&dir, Hashed).unwrap();
         let mut ns = store.namespace("synthetic").unwrap();
         let labels = fixture::seed(&mut ns).unwrap();
         let questions = fixture::questions("dev", &labels).unwrap();
@@ -323,7 +332,7 @@ mod tests {
     #[test]
     fn swapping_a_second_detail_can_hide_a_miss_behind_full_origin_coverage() {
         let dir = tempfile::tempdir().unwrap();
-        let mut store = Store::open(dir.path(), Hashed).unwrap();
+        let mut store = crate::temporary_store(&dir, Hashed).unwrap();
         let mut ns = store.namespace("cases").unwrap();
         let labels = fixture::seed_cases(&mut ns).unwrap();
         let questions = fixture::questions("cases", &labels).unwrap();
@@ -367,7 +376,7 @@ mod tests {
     #[test]
     fn every_packer_charges_complete_json_lines_including_replacements() {
         let dir = tempfile::tempdir().unwrap();
-        let mut store = Store::open(dir.path(), Hashed).unwrap();
+        let mut store = crate::temporary_store(&dir, Hashed).unwrap();
         let mut ns = store.namespace("cases").unwrap();
         let labels = fixture::seed_cases(&mut ns).unwrap();
         for q in fixture::questions("cases", &labels).unwrap() {

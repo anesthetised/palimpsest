@@ -7,7 +7,9 @@ from pathlib import Path
 LICENSE_NAMES = ("LICENSE", "LICENCE", "COPYING")
 NOTICE_NAMES = ("NOTICE", "COPYRIGHT")
 
-metadata = json.load(sys.stdin)
+# Cargo emits UTF-8. Match Unix notices even on Windows with a legacy code page.
+sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+metadata = json.load(sys.stdin.buffer)
 packages = sorted(metadata["packages"], key=lambda p: (p["name"], p["version"]))
 documents = {}
 
@@ -33,7 +35,7 @@ for package in packages:
             text = path.read_text(encoding="utf-8").strip()
             if text:
                 found_license |= filename.startswith(LICENSE_NAMES)
-                label = f'{name} ({package["license"]}) / {path.relative_to(directory)}'
+                label = f'{name} ({package["license"]}) / {path.relative_to(directory).as_posix()}'
                 documents.setdefault(text, []).append(label)
     if not found_license:
         sys.exit(f"Missing license text for {name}")

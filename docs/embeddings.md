@@ -42,6 +42,34 @@ library. For example, with a compatible Python environment and
 locate `libonnxruntime.1.24.4.dylib` or `libonnxruntime.so.1.24.4` under
 `onnxruntime/capi`. Python is not needed at runtime.
 
+## Windows
+
+Use the [Windows ZIP or an MSVC source build](install.md#windows) with
+`--features e5`. Download the same [ONNX model](https://huggingface.co/intfloat/multilingual-e5-small/resolve/614241f622f53c4eeff9890bdc4f31cfecc418b3/onnx/model.onnx)
+and [tokenizer](https://huggingface.co/intfloat/multilingual-e5-small/resolve/614241f622f53c4eeff9890bdc4f31cfecc418b3/tokenizer.json)
+as above. Use the CPU runtime that matches **palimpsest.exe**.
+
+| Target | Microsoft ONNX Runtime | ZIP SHA-256 |
+| --- | --- | --- |
+| x64 | [win-x64 1.24.4](https://github.com/microsoft/onnxruntime/releases/download/v1.24.4/onnxruntime-win-x64-1.24.4.zip) | `d2319fddfb6ea4db99ccc4b60c85c517bcd855721f5daa6a06d40d7cb2ee2357` |
+| ARM64 | [win-arm64 1.24.4](https://github.com/microsoft/onnxruntime/releases/download/v1.24.4/onnxruntime-win-arm64-1.24.4.zip) | `47dc80aa39da792271af10be5993919536a4dab0965ec1e6043ef37f1df7a693` |
+
+Use `Get-FileHash -Algorithm SHA256` on all three files. Compare the
+digests with the tables before extracting the runtime next to the model.
+Keep the DLLs together in the extracted `lib` directory. From that asset
+folder, use PowerShell with `$exe` set to the absolute executable path.
+For ARM64 substitute `arm64` for `x64`. Start with a new store.
+
+```powershell
+$model = (Resolve-Path .\model.onnx).Path
+$tokens = (Resolve-Path .\tokenizer.json).Path
+$dll = (Resolve-Path .\onnxruntime-win-x64-1.24.4\lib\onnxruntime.dll).Path
+$store = Join-Path $env:LOCALAPPDATA 'Palimpsest E5'
+& $exe --store $store serve --e5 $model $tokens $dll
+```
+
+Wait for `ready` and keep that process running while clients use the store.
+
 ## Run locally
 
 Build in the checkout. The Rust bindings load the supplied runtime dynamically.

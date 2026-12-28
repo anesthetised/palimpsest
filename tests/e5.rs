@@ -1,12 +1,15 @@
 #![cfg(feature = "e5")]
 
+mod fixture;
+
+use fixture::private;
 use palimpsest::embedding::E5;
 use palimpsest::{Observation, RecallHit, RecallMode, Store};
 use std::path::PathBuf;
 
 #[test]
 fn rejects_missing_and_invalid_artifacts_before_loading_native_code() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private();
     let missing = dir.path().join("missing");
     let invalid = dir.path().join("invalid");
     std::fs::write(&invalid, b"wrong artifact").unwrap();
@@ -21,7 +24,7 @@ fn multilingual_paraphrases_rank_above_unrelated_passages() {
     let model = path("E5_MODEL");
     let tokenizer = path("E5_TOKENIZER");
     let runtime = path("E5_RUNTIME");
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private();
     assert!(E5::load(&dir.path().join("missing"), &tokenizer, &runtime).is_err());
     assert!(E5::load(&tokenizer, &tokenizer, &runtime).is_err());
     let encoder = E5::load(&model, &tokenizer, &runtime).unwrap();

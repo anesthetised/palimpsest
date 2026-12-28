@@ -1,11 +1,15 @@
+#[path = "fixture/access.rs"]
+mod access;
 mod common;
 #[path = "service/decisions.rs"]
 mod decisions;
+mod fixture;
 #[path = "service/fresh.rs"]
 mod fresh;
 #[path = "service/protocol.rs"]
 mod protocol;
 
+use fixture::private;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
@@ -75,7 +79,27 @@ fn wait_for_idle_shutdown(path: &Path) {
             Err(err) => panic!("waiting for the idle owner to release the store: {err}"),
         }
     }
+    assert_endpoint_gone(path);
+}
+
+fn assert_endpoint_gone(path: &Path) {
+    #[cfg(unix)]
     assert!(!path.join("owner.sock").exists());
+    #[cfg(windows)]
+    {
+        let name = palimpsest::platform::pipe_name(path).unwrap();
+        // The last overlapped I/O may finish just after the lock is released.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let result = std::fs::File::open(&name);
+            if matches!(&result, Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "pipe still present: {result:?}");
+            drop(result);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
 }
 
 fn cli(dir: &Path, op: &str, data: &Value) -> Value {
@@ -108,7 +132,7 @@ fn claim(origin: &Value) -> Value {
 
 #[test]
 fn disconnected_client_can_recover_after_owner_crash() {
-    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let dir = private();
     let store = dir.path().join("store");
     let path = store.as_path();
     let first = owner(path);
@@ -194,7 +218,7 @@ fn initialized(
 
 #[test]
 fn lost_cli_revision_replays_over_mcp_after_owner_restart() {
-    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let dir = private();
     let path = dir.path().join("store");
     let first = owner(&path);
     let report = cli(&path, "observe", &report());
@@ -241,7 +265,7 @@ fn lost_cli_revision_replays_over_mcp_after_owner_restart() {
 
 #[test]
 fn mcp_and_cli_share_request_ids_and_claim_versions() {
-    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let dir = private();
     let store = dir.path().join("store");
     let path = store.as_path();
     let first = cli(path, "observe", &report());
@@ -440,7 +464,7 @@ fn mcp_and_cli_share_request_ids_and_claim_versions() {
 
 #[test]
 fn score_requires_a_semantic_owner_and_validates_input_before_inference() {
-    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let dir = private();
     let store = dir.path().join("store");
     let path = store.as_path();
     let _owner = owner(path);
@@ -481,7 +505,7 @@ fn score_requires_a_semantic_owner_and_validates_input_before_inference() {
 
 #[test]
 fn lookup_distinguishes_queries_keys_and_sources() {
-    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let dir = private();
     let path = &dir.path().join("store");
     let _owner = owner(path);
     let mut rpc = mcp(path);
@@ -534,7 +558,7 @@ fn lookup_distinguishes_queries_keys_and_sources() {
 
 #[test]
 fn competing_clients_share_one_auto_started_owner() {
-    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let dir = private();
     let path = dir.path().join("store");
     let race = |op: &str, left: Value, right: Value| {
         let start = std::sync::Barrier::new(2);
@@ -585,17 +609,97 @@ fn competing_clients_share_one_auto_started_owner() {
 
 #[test]
 fn refuses_a_shared_store_directory() {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = tempfile::tempdir_in("/tmp").unwrap();
-    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let dir = private();
+    access::set_shared(dir.path(), true);
     let result = command(dir.path(), "init").output().unwrap();
     assert!(!result.status.success());
     assert!(!dir.path().join("memory.db").exists());
+    // Refusal must not silently rewrite the existing permissions.
+    assert!(palimpsest::platform::private_dir(dir.path()).is_err());
+}
+
+#[cfg(windows)]
+#[test]
+fn owner_identity_uses_the_local_directory_independently_of_path_case() {
+    use palimpsest::platform::{local_path, pipe_name};
+    for path in [
+        r"\\server\share\demo",
+        r"\\?\UNC\server\share\demo",
+        r"\\.\pipe\demo",
+    ] {
+        assert!(local_path(Path::new(path)).is_err());
+    }
+    let dir = private();
+    let path = dir.path().join("store");
+    let alias = dir.path().join("STORE");
+    let _owner = owner(&path);
+    assert_eq!(pipe_name(&path).unwrap(), pipe_name(&alias).unwrap());
+    let first = cli(&path, "observe", &report());
+    assert!(first["ok"]["id"].is_string());
+    assert_eq!(cli(&alias, "observe", &report()), first);
+}
+
+#[cfg(windows)]
+#[test]
+fn the_live_lock_cannot_be_replaced_and_a_stopped_lock_cannot_be_aliased() {
+    let dir = private();
+    let path = dir.path();
+    let lock = path.join("owner.lock");
+    let alias = path.join("alias");
+    let first = owner(path);
+    assert!(std::fs::rename(&lock, &alias).is_err());
+    assert!(!command(path, "init").output().unwrap().status.success());
+    assert!(cli(path, "observe", &report())["ok"]["id"].is_string());
+    drop(first);
+    std::fs::hard_link(&lock, &alias).unwrap();
+    assert!(!command(path, "init").output().unwrap().status.success());
+    std::fs::remove_file(alias).unwrap();
+    assert!(command(path, "init").output().unwrap().status.success());
+}
+
+#[cfg(windows)]
+#[test]
+fn a_private_directory_cannot_hide_shared_files() {
+    let dir = private();
+    let path = dir.path();
+    let init = || command(path, "init").output().unwrap().status.success();
+    assert!(init());
+    for name in ["memory.db", "owner.lock"] {
+        let file = path.join(name);
+        access::set_shared(&file, true);
+        assert!(!init(), "accepted shared {name}");
+        access::set_shared(&file, false);
+        assert!(init());
+    }
+}
+
+#[test]
+fn refuses_a_redirected_store_directory() {
+    let dir = private();
+    let target = dir.path().join("target");
+    let alias = dir.path().join("alias");
+    palimpsest::platform::private_dir(&target).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&target, &alias).unwrap();
+    // A junction is a directory reparse point that needs no symlink privilege.
+    #[cfg(windows)]
+    {
+        let out = Command::new("cmd.exe")
+            .current_dir(dir.path())
+            .args(["/d", "/c", "mklink", "/J", "alias", "target"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+    assert!(alias.is_dir());
+    let result = command(&alias, "init").output().unwrap();
+    assert!(!result.status.success());
+    assert!(target.read_dir().unwrap().next().is_none());
 }
 
 #[test]
 fn review_matches_cli_and_survives_restart() {
-    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let dir = private();
     let path = &dir.path().join("store");
     let first = owner(path);
     let source = cli(path, "observe", &report());
@@ -633,7 +737,7 @@ fn review_matches_cli_and_survives_restart() {
 
 #[test]
 fn explicit_observation_links_are_atomic_and_replayable() {
-    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let dir = private();
     let path = &dir.path().join("store");
     let _owner = owner(path);
     let mut rpc = mcp(path);
@@ -713,7 +817,7 @@ fn explicit_observation_links_are_atomic_and_replayable() {
 
 #[test]
 fn timeline_matches_cli_and_mcp() {
-    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let dir = private();
     let store = dir.path().join("store");
     let path = store.as_path();
     let _owner = owner(path);

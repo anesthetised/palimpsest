@@ -1,24 +1,17 @@
+#[path = "fixture/access.rs"]
+mod access;
 #[cfg(feature = "e5")]
 mod common;
+mod fixture;
 
+use fixture::private;
 use palimpsest::embedding::{DIM, Embedder, Hashed, Role, Space};
 use palimpsest::{Assessment, Claim, Error, Observation, Record, Store, Write};
 use std::fs;
-use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use tempfile::TempDir;
 use yantrikdb::YantrikDB;
-
-fn private() -> TempDir {
-    let dir = tempfile::Builder::new()
-        .prefix("store %?# ")
-        .tempdir_in("/tmp")
-        .unwrap();
-    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
-    dir
-}
 
 #[derive(Clone, Default)]
 struct Encoder {
@@ -219,22 +212,31 @@ fn reject_unsafe_sources_and_other_vector_spaces() {
     let new = private();
     fixture(old.path());
     let rebuild = || Store::open_reusing_passages(new.path(), Encoder::default(), old.path());
-    fs::set_permissions(old.path(), fs::Permissions::from_mode(0o755)).unwrap();
+    access::set_shared(old.path(), true);
     assert!(matches!(rebuild(), Err(Error::Invalid(_))));
-    fs::set_permissions(old.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    access::set_shared(old.path(), false);
     for suffix in ["-wal", "-journal"] {
         let path = old.path().join(format!("memory.db{suffix}"));
         fs::write(&path, "pending").unwrap();
         assert!(matches!(rebuild(), Err(Error::Invalid(_))));
         fs::remove_file(path).unwrap();
     }
-    let target = old.path().join("memory.db");
-    let file = old.path().join("hidden");
-    fs::rename(&target, &file).unwrap();
-    symlink(&file, &target).unwrap();
-    assert!(matches!(rebuild(), Err(Error::Invalid(_))));
-    fs::remove_file(&target).unwrap();
-    fs::rename(file, target).unwrap();
+    for name in ["memory.db", "owner.lock"] {
+        let link = old.path().join("alias");
+        fs::hard_link(old.path().join(name), &link).unwrap();
+        assert!(matches!(rebuild(), Err(Error::Invalid(_))));
+        fs::remove_file(link).unwrap();
+    }
+    #[cfg(unix)]
+    {
+        let target = old.path().join("memory.db");
+        let file = old.path().join("hidden");
+        fs::rename(&target, &file).unwrap();
+        std::os::unix::fs::symlink(&file, &target).unwrap();
+        assert!(matches!(rebuild(), Err(Error::Invalid(_))));
+        fs::remove_file(&target).unwrap();
+        fs::rename(file, target).unwrap();
+    }
     assert!(matches!(
         Store::open_reusing_passages(new.path(), Hashed, old.path()),
         Err(Error::Embedding(_))
@@ -355,7 +357,9 @@ fn cli_releases_source_before_ready_and_rebuilds_an_e5_store() {
     let request = serde_json::json!({"namespace":"demo","operation":{"op":"observe",
         "args":{"request_id":"replay","report":report("Friday")}}});
     writeln!(socket, "{request}").unwrap();
-    let response: serde_json::Value = serde_json::from_reader(socket).unwrap();
+    line.clear();
+    BufReader::new(socket).read_line(&mut line).unwrap();
+    let response: serde_json::Value = serde_json::from_str(&line).unwrap();
     let id = response["ok"]["id"].as_str().unwrap();
     assert_ne!(id, record);
     assert!(owner.wait().unwrap().success());

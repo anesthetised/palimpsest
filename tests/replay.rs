@@ -1,3 +1,6 @@
+mod fixture;
+
+use fixture::private;
 use palimpsest::embedding::{DIM, Embedder, Hashed, Role, Space};
 use palimpsest::{Assessment, Claim, Error, Observation, Store, Write};
 
@@ -26,7 +29,7 @@ fn claim(source: &str, text: &str) -> Claim {
 
 #[test]
 fn replay_survives_restart_and_later_revisions() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private();
     let mut store = Store::open(dir.path(), Hashed).unwrap();
     let mut ns = store.namespace("demo").unwrap();
     let o = ns.write_once("request-1", report("Friday")).unwrap();
@@ -61,7 +64,7 @@ fn replay_survives_restart_and_later_revisions() {
 
 #[test]
 fn namespace_and_payload_define_replay_scope() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private();
     let mut store = Store::open(dir.path(), Hashed).unwrap();
     let mut a = store.namespace("a").unwrap();
     assert!(a.write_once("", report("X")).is_err());
@@ -139,7 +142,7 @@ fn reindex_recovers_after_process_loss() {
         .unwrap();
         panic!("expected the second encode to interrupt reindex");
     }
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private();
     let path = dir.path();
     let mut store = Store::open(path, Hashed).unwrap();
     let mut ns = store.namespace("demo").unwrap();

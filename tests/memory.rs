@@ -1,3 +1,6 @@
+mod fixture;
+
+use fixture::private;
 use palimpsest::embedding::Hashed;
 use palimpsest::{
     Assessment, Basis, Claim, Confidence, Error, Observation, RecallHit, RecallMode, RecallReason,
@@ -25,7 +28,7 @@ fn claim(text: &str, premises: &[&str]) -> Claim {
 
 #[test]
 fn correction_reaches_only_dependent_claims_and_preserves_history() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private();
     let mut store = Store::open(dir.path(), Hashed).unwrap();
     let mut m = store.namespace("shipping").unwrap();
     let friday = m.observe(report("msg1", "Due Friday"), None).unwrap();
@@ -107,7 +110,7 @@ fn correction_reaches_only_dependent_claims_and_preserves_history() {
 
 #[test]
 fn rejects_stale_creation_invalid_references_and_invalid_assessments() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private();
     let mut store = Store::open(dir.path(), Hashed).unwrap();
     let mut m = store.namespace("one").unwrap();
     let a = m.observe(report("source", "Terms"), None).unwrap();
@@ -139,7 +142,7 @@ fn rejects_stale_creation_invalid_references_and_invalid_assessments() {
 fn long_lived_store_keeps_observations_readable_and_searchable() {
     use palimpsest::Record;
 
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private();
     let mut store = Store::open(dir.path(), Hashed).unwrap();
     let mut ns = store.namespace("shipping").unwrap();
     let mut ids = Vec::new();
@@ -180,7 +183,7 @@ fn exclusive_owner() {
         ));
         return;
     }
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private();
     let owner = Store::open(dir.path(), Hashed).unwrap();
     let status = Command::new(std::env::current_exe().unwrap())
         .env(CHILD, dir.path())
@@ -194,7 +197,7 @@ fn exclusive_owner() {
 
 #[test]
 fn two_summaries_do_not_make_independent_sources() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private();
     let mut store = Store::open(dir.path(), Hashed).unwrap();
     let mut m = store.namespace("example").unwrap();
     let source = m.observe(report("msg1", "Route A"), None).unwrap();
@@ -221,7 +224,7 @@ fn two_summaries_do_not_make_independent_sources() {
 
 #[test]
 fn discovery_pages_distinct_current_keys_with_literal_prefixes() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private();
     let mut store = Store::open(dir.path(), Hashed).unwrap();
     let mut ns = store.namespace("one").unwrap();
     assert!(ns.discover("", None, 1).unwrap().keys.is_empty());
@@ -277,7 +280,7 @@ fn discovery_pages_distinct_current_keys_with_literal_prefixes() {
 #[test]
 fn get_follows_exact_evidence_and_both_link_directions_after_restart() {
     use palimpsest::Record;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private();
     let mut store = Store::open(dir.path(), Hashed).unwrap();
     let mut ns = store.namespace("one").unwrap();
     let mut original = report("msg1", "Friday");
@@ -365,7 +368,7 @@ fn get_follows_exact_evidence_and_both_link_directions_after_restart() {
 
 #[test]
 fn discovery_agrees_with_resolve_for_competing_and_historical_only_keys() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private();
     let mut store = Store::open(dir.path(), Hashed).unwrap();
     let mut ns = store.namespace("one").unwrap();
     let a = ns.observe(report("msg1", "A"), None).unwrap();
@@ -447,7 +450,7 @@ fn discovery_agrees_with_resolve_for_competing_and_historical_only_keys() {
 
 #[test]
 fn lexical_recall_finds_excerpts_and_preserves_corrections_and_assessments() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private();
     let mut store = Store::open(dir.path(), Hashed).unwrap();
     let mut ns = store.namespace("dispatch").unwrap();
     let text = format!("{}Départ Friday.", "background ".repeat(80));
@@ -518,7 +521,7 @@ fn lexical_recall_finds_excerpts_and_preserves_corrections_and_assessments() {
 
 #[test]
 fn recall_validates_requests_and_keeps_model_free_search_literal() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private();
     let mut store = Store::open(dir.path(), Hashed).unwrap();
     let mut ns = store.namespace("one").unwrap();
     assert!(ns.recall("unknown", 1, None).unwrap().hits.is_empty());
@@ -577,7 +580,7 @@ fn semantic_encoder() -> impl palimpsest::embedding::Embedder {
 #[test]
 fn semantic_recall_uses_query_role_and_skips_reinforcement() {
     use palimpsest::embedding::DIM;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private();
     let mut store = Store::open(dir.path(), semantic_encoder()).unwrap();
     store
         .namespace("other")
@@ -618,7 +621,7 @@ fn semantic_recall_uses_query_role_and_skips_reinforcement() {
 
 #[test]
 fn score_only_compares_exact_versions_and_keeps_nonpositive_matches() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private();
     let mut store = Store::open(dir.path(), semantic_encoder()).unwrap();
     let other = store
         .namespace("other")
@@ -669,7 +672,7 @@ fn score_only_compares_exact_versions_and_keeps_nonpositive_matches() {
 
 #[test]
 fn score_rejects_stale_vectors_even_when_dimensions_match() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private();
     let mut store = Store::open(dir.path(), semantic_encoder()).unwrap();
     let id = store
         .namespace("one")
@@ -697,7 +700,7 @@ fn score_rejects_stale_vectors_even_when_dimensions_match() {
 
 #[test]
 fn recall_leaves_oversized_source_labels_for_get() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private();
     let mut store = Store::open(dir.path(), Hashed).unwrap();
     let mut ns = store.namespace("demo").unwrap();
     let origin = "a".repeat(1024);
@@ -715,7 +718,7 @@ fn recall_leaves_oversized_source_labels_for_get() {
 
 #[test]
 fn timeline_pages_by_recording_time_then_id_with_current_context() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private();
     let mut store = Store::open(dir.path(), Hashed).unwrap();
     let other = store
         .namespace("other")
@@ -832,7 +835,7 @@ fn timeline_pages_by_recording_time_then_id_with_current_context() {
 
 #[test]
 fn recall_includes_later_reports_outside_the_ranking_limit() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private();
     let mut store = Store::open(dir.path(), Hashed).unwrap();
     let mut ns = store.namespace("dispatch").unwrap();
     let a = ns
@@ -909,7 +912,7 @@ fn recall_includes_later_reports_outside_the_ranking_limit() {
 
 #[test]
 fn context_keeps_supersession_separate_from_review_and_objections_from_evidence() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private();
     let mut store = Store::open(dir.path(), Hashed).unwrap();
     let mut ns = store.namespace("plan").unwrap();
     let source = ns.observe(report("a", "Use a bike"), None).unwrap();
@@ -973,7 +976,7 @@ fn context_keeps_supersession_separate_from_review_and_objections_from_evidence(
 
 #[test]
 fn context_bounds_the_serialized_envelope_and_walks_past_oversized_reports() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private();
     let mut store = Store::open(dir.path(), Hashed).unwrap();
     let mut ns = store.namespace("quoted \"namespace\"").unwrap();
     let old = ns
@@ -1015,7 +1018,7 @@ fn context_bounds_the_serialized_envelope_and_walks_past_oversized_reports() {
 
 #[test]
 fn context_marks_a_bounded_walk_even_when_bytes_remain() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private();
     let mut store = Store::open(dir.path(), Hashed).unwrap();
     let mut ns = store.namespace("chain").unwrap();
     let start = ns.observe(report("start", "zero"), None).unwrap();
@@ -1033,7 +1036,7 @@ fn context_marks_a_bounded_walk_even_when_bytes_remain() {
 
 #[test]
 fn context_never_calls_an_unchecked_claim_clean() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private();
     let mut store = Store::open(dir.path(), Hashed).unwrap();
     let mut ns = store.namespace("wide").unwrap();
     let sources: Vec<_> = (0..64)

@@ -1,31 +1,30 @@
 use crate::command::{Reply, Request};
+pub use palimpsest::platform::private_dir;
 use palimpsest::{Error, Store};
-use rustix::process::geteuid;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
-    fs::{self, DirBuilder},
     io::{self, ErrorKind},
-    os::unix::{
-        fs::{DirBuilderExt, FileTypeExt, MetadataExt},
-        process::CommandExt,
-    },
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::mpsc,
     time::Duration,
 };
 use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    net::{UnixListener, UnixStream},
+    io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader},
     time::{sleep, timeout},
 };
+
+#[cfg_attr(unix, path = "ipc/unix.rs")]
+#[cfg_attr(windows, path = "ipc/windows.rs")]
+mod transport;
 
 const MAX: usize = 1024 * 1024;
 // Only the spawned child reports this status. A competing starter that lost
 // ownership must keep waiting for the winning owner as usual.
 pub const INCOMPATIBLE_STORE: u8 = 3;
 const WAIT: Duration = Duration::from_secs(10);
+const RETRY: Duration = Duration::from_millis(25);
 
 // Each revision guarantees the full operation set and its semantics (ADR 0013).
 const PROTOCOL: u32 = 1;
@@ -62,36 +61,13 @@ fn incompatible_owner(client: Option<u32>, owner: Option<&OwnerHello>) -> Reply 
     }))
 }
 
-pub fn private_dir(path: &Path) -> io::Result<()> {
-    match DirBuilder::new().mode(0o700).create(path) {
-        Ok(()) => (),
-        Err(e) if e.kind() == ErrorKind::AlreadyExists => (),
-        Err(e) => return Err(e),
-    }
-    let m = fs::symlink_metadata(path)?;
-    if !m.is_dir() || m.uid() != geteuid().as_raw() || m.mode() & 0o077 != 0 {
-        return Err(io::Error::new(
-            ErrorKind::PermissionDenied,
-            "store must be an owner-only directory",
-        ));
-    }
-    Ok(())
-}
-
-fn verified(stream: UnixStream) -> io::Result<UnixStream> {
-    if stream.peer_cred()?.uid() != geteuid().as_raw() {
-        return Err(ErrorKind::PermissionDenied.into());
-    }
-    Ok(stream)
-}
-
 fn frame(value: &impl Serialize) -> io::Result<Vec<u8>> {
     let mut bytes = serde_json::to_vec(value)?;
     bytes.push(b'\n');
     Ok(bytes)
 }
 
-async fn read_frame(stream: &mut BufReader<UnixStream>) -> io::Result<Vec<u8>> {
+async fn read_frame<S: AsyncRead + Unpin>(stream: &mut BufReader<S>) -> io::Result<Vec<u8>> {
     let mut frame = Vec::new();
     stream
         .take((MAX + 1) as u64)
@@ -103,13 +79,15 @@ async fn read_frame(stream: &mut BufReader<UnixStream>) -> io::Result<Vec<u8>> {
     Ok(frame)
 }
 
-async fn handle(stream: UnixStream, store: &mut Store) -> io::Result<()> {
+async fn handle(stream: transport::ServerStream, store: &mut Store) -> io::Result<()> {
     let mut stream = BufReader::new(stream);
     let owner = OwnerHello {
         protocol: PROTOCOL,
         release: env!("CARGO_PKG_VERSION").into(),
     };
     let hello = read_frame(&mut stream).await?;
+    #[cfg(windows)]
+    transport::verify_writer(stream.get_ref())?;
     let Some(client) = parse_hello::<ClientHello>(&hello) else {
         // A legacy client sends the operation itself as the first frame.
         return stream
@@ -122,6 +100,8 @@ async fn handle(stream: UnixStream, store: &mut Store) -> io::Result<()> {
     }
 
     let bytes = read_frame(&mut stream).await?;
+    #[cfg(windows)]
+    transport::verify_writer(stream.get_ref())?;
     let reply = match serde_json::from_slice::<Request>(&bytes) {
         Ok(request) => match request.execute(store) {
             Ok(value) => Reply::Ok(value),
@@ -141,29 +121,21 @@ pub async fn serve(
     idle: Option<Duration>,
     mut store: Store,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let socket = dir.join("owner.sock");
-    match fs::symlink_metadata(&socket) {
-        Ok(m) if m.file_type().is_socket() => fs::remove_file(&socket)?,
-        Ok(_) => return Err("unexpected file at owner socket path".into()),
-        Err(e) if e.kind() == ErrorKind::NotFound => (),
-        Err(e) => return Err(e.into()),
-    }
-    let listener = UnixListener::bind(&socket)?;
+    let mut listener = transport::Listener::bind(dir)?;
     println!("ready");
     loop {
-        let (stream, _) = match idle {
+        let stream = match idle {
             Some(d) => match timeout(d, listener.accept()).await {
                 Err(_) => break,
                 Ok(connection) => connection?,
             },
             None => listener.accept().await?,
         };
-        if let Ok(stream) = verified(stream) {
-            // A disconnected or slow client must not terminate the owner.
-            let _ = timeout(WAIT, handle(stream, &mut store)).await;
-        }
+        // A disconnected or slow client must not terminate the owner.
+        let _ = timeout(WAIT, handle(stream, &mut store)).await;
     }
-    fs::remove_file(&socket)?;
+    #[cfg(unix)]
+    listener.cleanup()?;
     Ok(())
 }
 
@@ -175,32 +147,28 @@ pub struct Client {
 }
 
 impl Client {
-    // None means our owner refused the store before binding a socket.
-    async fn connect(&self) -> io::Result<Option<UnixStream>> {
-        let socket = self.dir.join("owner.sock");
+    // None means our owner refused the store before binding its endpoint.
+    async fn connect(&self) -> io::Result<Option<transport::ClientStream>> {
         let mut refused: Option<mpsc::Receiver<()>> = None;
         loop {
-            match UnixStream::connect(&socket).await {
-                Ok(stream) => return verified(stream).map(Some),
-                Err(e)
-                    if matches!(e.kind(), ErrorKind::ConnectionRefused | ErrorKind::NotFound) => {}
-                Err(e) => return Err(e),
+            if let Some(stream) = transport::connect(&self.dir).await? {
+                return Ok(Some(stream));
             }
             if let Some(refused) = &refused {
                 if refused.try_recv().is_ok() {
                     return Ok(None);
                 }
             } else {
-                let mut child = Command::new(std::env::current_exe()?)
-                    .arg("--store")
-                    .arg(&self.dir)
-                    .args(["serve", "--idle-seconds"])
-                    .arg(self.idle_seconds.to_string())
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .process_group(0)
-                    .spawn()?;
+                let mut child = transport::spawn(
+                    Command::new(std::env::current_exe()?)
+                        .arg("--store")
+                        .arg(&self.dir)
+                        .args(["serve", "--idle-seconds"])
+                        .arg(self.idle_seconds.to_string())
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null()),
+                )?;
                 let (tx, rx) = mpsc::channel();
                 std::thread::spawn(move || {
                     if let Ok(status) = child.wait()
@@ -211,7 +179,7 @@ impl Client {
                 });
                 refused = Some(rx);
             }
-            sleep(Duration::from_millis(25)).await;
+            sleep(RETRY).await;
         }
     }
 

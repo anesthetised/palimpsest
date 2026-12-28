@@ -278,10 +278,10 @@ mod tests {
 
     #[test]
     fn following_an_outdated_claim_reaches_the_correction() {
-        use palimpsest::{Store, embedding::Hashed};
+        use palimpsest::embedding::Hashed;
 
         let dir = tempfile::tempdir().unwrap();
-        let mut store = Store::open(dir.path(), Hashed).unwrap();
+        let mut store = crate::temporary_store(&dir, Hashed).unwrap();
         let mut ns = store.namespace("synthetic").unwrap();
         let labels = crate::fixture::seed(&mut ns).unwrap();
         let claim = labels

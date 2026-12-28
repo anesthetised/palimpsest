@@ -3,10 +3,8 @@
 use super::{OwnerLock, Result, Store, compatibility, index};
 use crate::Error;
 use crate::embedding::{Embedder, Embedding, Hashed};
-use rustix::process::geteuid;
+use crate::platform;
 use std::collections::HashMap;
-use std::fs::{File, symlink_metadata};
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use yantrikdb::YantrikDbError as DbError;
 
@@ -42,20 +40,13 @@ pub(super) struct Source {
 
 impl Source {
     pub(super) fn lock(dir: &Path) -> Result<Self> {
-        let owner = geteuid().as_raw();
-        let info = symlink_metadata(dir).map_err(Error::Io)?;
-        if !info.is_dir() || info.uid() != owner || info.mode() & 0o077 != 0 {
-            return Err(Error::Invalid(
-                "expected a private passage source directory",
-            ));
-        }
+        platform::check_dir(dir)
+            .map_err(|_| Error::Invalid("expected a private passage source directory"))?;
         for name in ["owner.lock", "memory.db"] {
-            let info = symlink_metadata(dir.join(name)).map_err(Error::Io)?;
-            if !info.is_file() || info.uid() != owner || info.nlink() != 1 {
-                return Err(Error::Invalid("expected regular passage source files"));
-            }
+            platform::regular_size(&dir.join(name))
+                .map_err(|_| Error::Invalid("expected regular passage source files"))?;
         }
-        let guard = File::open(dir.join("owner.lock")).map_err(Error::Io)?;
+        let guard = platform::lock_file(dir, false).map_err(Error::Io)?;
         let guard = OwnerLock::acquire(guard)?;
         // SQLite immutable mode ignores outstanding WAL and rollback journals.
         // Require a stopped, checkpointed store or a standalone SQLite backup.
@@ -65,7 +56,7 @@ impl Source {
                 return Err(Error::Invalid("passage source needs a checkpoint"));
             }
         }
-        let path = dir.canonicalize().map_err(Error::Io)?.join("memory.db");
+        let path = platform::database_path(dir).map_err(Error::Io)?;
         Ok(Self {
             prior: compatibility::inspect(&path, true)?,
             _lock: guard,

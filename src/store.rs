@@ -110,13 +110,7 @@ impl Store {
         if space.dimensions == 0 {
             return Err(Error::Embedding("unsupported vector dimension"));
         }
-        let file = File::options()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(dir.join("owner.lock"))
-            .map_err(Error::Io)?;
+        let file = crate::platform::lock_file(dir, true).map_err(Error::Io)?;
         let guard = OwnerLock::acquire(file)?;
         let db = compatibility::open(dir, space, mode)?;
         Ok(Self {

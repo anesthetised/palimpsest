@@ -12,7 +12,8 @@ Separate database handles also maintain their own in-memory indexes.
 ## Decision
 
 One local daemon owns each store. The CLI and MCP stdio adapters send
-requests to it over a Unix domain socket. No TCP listener is required.
+requests to it over a Unix domain socket or a
+[local Windows named pipe](0019-windows-ownership.md). No TCP listener is required.
 The database stays behind a single serialized command boundary. Reading
 the current set, comparing expected IDs and committing the version with
 its evidence and revision edges form one command. A conflict returns the

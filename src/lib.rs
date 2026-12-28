@@ -1,5 +1,7 @@
 //! Versioned observations and claims for a single local store owner.
 pub mod embedding;
+#[doc(hidden)]
+pub mod platform;
 mod store;
 pub use store::{
     CandidateReason, Dependent, EvidenceContext, EvidenceItem, Impact, Namespace, ReviewCandidate,

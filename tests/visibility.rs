@@ -1,16 +1,11 @@
+mod fixture;
+
+use fixture::private;
 use palimpsest::embedding::Hashed;
 use palimpsest::{Assessment, Claim, Error, Observation, Record, Store, VisibilityChange, Write};
 use serde_json::json;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-
-fn private() -> tempfile::TempDir {
-    tempfile::Builder::new()
-        .permissions(fs::Permissions::from_mode(0o700))
-        .tempdir()
-        .unwrap()
-}
 
 fn report(text: &str) -> Observation {
     Observation {

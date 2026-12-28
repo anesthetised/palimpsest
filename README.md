@@ -33,7 +33,8 @@ brew install anesthetised/tap/palimpsest
 ```
 
 You can also [download a binary or build from source](docs/install.md)
-on macOS and Linux. The default search works offline without model files.
+on macOS and Linux. [Windows x64 and ARM64](docs/install.md#windows)
+are available from source. The default search works offline without model files.
 [Local E5 embeddings](docs/embeddings.md) are optional.
 
 ## Try a correction

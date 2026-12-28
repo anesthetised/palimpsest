@@ -97,7 +97,7 @@ struct Run {
 
 fn measure((records, queries): (&str, &str), model: impl Embedder + 'static) -> Result<Run> {
     let dir = tempfile::tempdir()?;
-    let mut store = Store::open(dir.path(), model)?;
+    let mut store = crate::temporary_store(&dir, model)?;
     let labels = fixture::seed_records(&mut store.namespace("synthetic")?, records)?;
     let questions: Questions = serde_json::from_str(queries)?;
     let mut times = Vec::new();

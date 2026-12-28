@@ -432,6 +432,8 @@ impl Item {
 impl Store {
     /// Export every namespace of a stopped, checkpointed store to a new file.
     pub fn export_snapshot(dir: &Path, archive: &Path) -> Result<usize> {
+        #[cfg(windows)]
+        crate::platform::local_path(archive).map_err(Error::Io)?;
         let source = reuse::Source::lock(dir)?;
         let parent = archive
             .parent()
@@ -455,6 +457,10 @@ impl Store {
         dir: &Path,
         model: impl Embedder + 'static,
     ) -> Result<usize> {
+        #[cfg(windows)]
+        for path in [archive, dir] {
+            crate::platform::local_path(path).map_err(Error::Io)?;
+        }
         if !archive.symlink_metadata().map_err(Error::Io)?.is_file() {
             return Err(INVALID);
         }
@@ -497,9 +503,7 @@ mod tests {
         let db = root.path().join("store");
         let archive = root.path().join("snapshot");
         let dest = root.path().join("restored");
-        std::os::unix::fs::DirBuilderExt::mode(&mut fs::DirBuilder::new(), 0o700)
-            .create(&db)
-            .unwrap();
+        crate::platform::private_dir(&db).unwrap();
         {
             let mut store = Store::open(&db, Hashed).unwrap();
             let mut ns = store.namespace("demo").unwrap();

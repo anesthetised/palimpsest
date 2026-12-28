@@ -1,7 +1,9 @@
+mod fixture;
+
+use fixture::private;
 use palimpsest::{Assessment, Claim, Observation, Store, embedding::Hashed};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -14,7 +16,7 @@ fn command(path: &Path) -> Command {
 
 #[test]
 fn offline_actions_never_create_a_missing_store() {
-    let parent = tempfile::tempdir().unwrap();
+    let parent = private();
     let path = parent.path().join("missing");
     for action in ["forget", "recover"] {
         let out = command(&path).args([action, "absent"]).output().unwrap();
@@ -114,10 +116,7 @@ fn check_reads(path: &Path, id: &str, plan: &str, visible: &str) {
 
 #[test]
 fn visibility_requires_a_current_preview_and_stays_local_to_the_cli() {
-    let dir = tempfile::Builder::new()
-        .permissions(std::fs::Permissions::from_mode(0o700))
-        .tempdir_in("/tmp")
-        .unwrap();
+    let dir = private();
     let path = dir.path();
     let mut store = Store::open(path, Hashed).unwrap();
     let mut ns = store.namespace("default").unwrap();

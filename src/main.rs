@@ -15,7 +15,7 @@ use std::{
 #[derive(Parser)]
 #[command(version, about = "Local, versioned memory for agents")]
 struct Args {
-    /// Private directory for the store and owner socket (required except for skill).
+    /// Private store directory (required except for skill).
     #[arg(long)]
     store: Option<PathBuf>,
     /// Namespace for memory operations (defaults to "default").
@@ -179,6 +179,8 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         ..
     } = &action
     {
+        #[cfg(windows)]
+        palimpsest::platform::local_path(source)?;
         source.symlink_metadata()?;
     }
     if matches!(action, Action::Export { .. } | Action::Restore { .. }) {

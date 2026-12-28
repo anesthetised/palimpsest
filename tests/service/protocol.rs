@@ -1,9 +1,14 @@
 use super::{cli, common, mcp, owner, report};
 use serde_json::{Value, json};
-use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
-use std::net::Shutdown;
-use std::os::unix::net::{UnixListener, UnixStream};
-use std::time::{Duration, Instant};
+use std::io::{BufRead, BufReader, Write};
+use std::time::Duration;
+#[cfg(unix)]
+use std::{
+    io::{ErrorKind, Read},
+    net::Shutdown,
+    os::unix::net::{UnixListener, UnixStream},
+    time::Instant,
+};
 
 fn read_json(reader: &mut impl BufRead) -> Value {
     let mut line = String::new();
@@ -11,6 +16,7 @@ fn read_json(reader: &mut impl BufRead) -> Value {
     serde_json::from_str(&line).unwrap()
 }
 
+#[cfg(unix)]
 fn with_peer(
     listener: &UnixListener,
     respond: impl FnOnce(BufReader<UnixStream>) + Send,
@@ -43,6 +49,7 @@ fn with_peer(
     })
 }
 
+#[cfg(unix)]
 fn reject(listener: &UnixListener, reply: &str, call: impl FnOnce() -> Value) -> Value {
     with_peer(
         listener,
@@ -60,9 +67,59 @@ fn reject(listener: &UnixListener, reply: &str, call: impl FnOnce() -> Value) ->
     )
 }
 
+#[cfg(windows)]
+fn reject(name: &str, reply: &str, call: impl FnOnce() -> Value) -> Value {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
+    use tokio::net::windows::named_pipe::ServerOptions;
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let pipe = {
+        let _entered = rt.enter();
+        let mut security = palimpsest::platform::private_security(false).unwrap();
+        // SAFETY: the owner-only attributes live through pipe creation.
+        unsafe {
+            ServerOptions::new()
+                .first_pipe_instance(true)
+                .reject_remote_clients(true)
+                .create_with_security_attributes_raw(name, security.as_mut_ptr())
+                .unwrap()
+        }
+    };
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            rt.block_on(async {
+                tokio::time::timeout(Duration::from_secs(10), async {
+                    pipe.connect().await.unwrap();
+                    let mut reader = tokio::io::BufReader::new(pipe);
+                    let mut line = String::new();
+                    reader.read_line(&mut line).await.unwrap();
+                    assert_eq!(
+                        serde_json::from_str::<Value>(&line).unwrap(),
+                        json!({"protocol":1})
+                    );
+                    reader.get_mut().write_all(reply.as_bytes()).await.unwrap();
+                    // Named pipes have no half-close. For an interrupted greeting
+                    // close the entire connection to deliver EOF to the client.
+                    if reply.ends_with('\n') {
+                        let mut rest = Vec::new();
+                        reader.read_to_end(&mut rest).await.unwrap();
+                        assert!(rest.is_empty());
+                    }
+                })
+                .await
+                .unwrap();
+            });
+        });
+        call()
+    })
+}
+
 #[test]
 fn cli_and_live_mcp_check_each_new_owner_before_sending_any_operation() {
-    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let dir = crate::fixture::private();
     let path = &dir.path().join("store");
     let first = owner(path);
     let mut rpc = mcp(path);
@@ -71,9 +128,14 @@ fn cli_and_live_mcp_check_each_new_owner_before_sending_any_operation() {
     let result = rpc(2, "tools/call", read.clone());
     assert_eq!(result["structuredContent"]["code"], "invalid_input");
     drop(first);
-    let socket = path.join("owner.sock");
-    std::fs::remove_file(&socket).unwrap();
-    let listener = UnixListener::bind(&socket).unwrap();
+    #[cfg(unix)]
+    let listener = {
+        let socket = path.join("owner.sock");
+        std::fs::remove_file(&socket).unwrap();
+        UnixListener::bind(&socket).unwrap()
+    };
+    #[cfg(windows)]
+    let listener = palimpsest::platform::pipe_name(path).unwrap();
 
     // The pre-handshake owner rejects a greeting as an invalid Request.
     let legacy = "{\"error\":{\"code\":\"invalid_request\"}}\n";
@@ -120,9 +182,10 @@ fn cli_and_live_mcp_check_each_new_owner_before_sending_any_operation() {
     assert!(result["structuredContent"]["id"].is_string());
 }
 
+#[cfg(unix)]
 #[test]
 fn compatibility_follows_the_connection_even_if_the_socket_path_changes() {
-    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let dir = crate::fixture::private();
     let path = &dir.path().join("store");
     let mut rpc = mcp(path);
     let socket = path.join("owner.sock");
@@ -160,23 +223,22 @@ fn compatibility_follows_the_connection_even_if_the_socket_path_changes() {
 
 #[test]
 fn rejected_or_interrupted_clients_leave_no_record_or_receipt() {
-    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let dir = crate::fixture::private();
     let path = &dir.path().join("store");
     let _owner = owner(path);
     let write = json!({"namespace":"default","operation":{"op":"observe","args":report()}});
-    let socket = path.join("owner.sock");
     for first in [
         write.clone(),
         json!({"protocol":1,"extra":true}),
         json!([1]),
     ] {
-        let mut conn = UnixStream::connect(&socket).unwrap();
+        let mut conn = common::open(path);
         writeln!(conn, "{first}").unwrap();
         let reply = read_json(&mut BufReader::new(conn));
         assert_eq!(reply["error"]["code"], "incompatible_owner");
         assert_eq!(reply["error"]["owner_release"], env!("CARGO_PKG_VERSION"));
     }
-    let mut conn = UnixStream::connect(&socket).unwrap();
+    let mut conn = common::open(path);
     // Even a complete request queued behind a mismatched hello cannot run.
     conn.write_all(format!("{{\"protocol\":2}}\n{write}\n").as_bytes())
         .unwrap();
@@ -194,7 +256,7 @@ fn rejected_or_interrupted_clients_leave_no_record_or_receipt() {
 
 #[test]
 fn cli_and_mcp_report_an_incompatible_store_when_auto_start_fails() {
-    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let dir = crate::fixture::private();
     let path = &dir.path().join("store");
     assert!(
         super::command(path, "init")
@@ -227,6 +289,6 @@ fn cli_and_mcp_report_an_incompatible_store_when_auto_start_fails() {
     );
     assert_eq!(response["isError"], true);
     assert_eq!(response["structuredContent"], *error);
-    assert!(!path.join("owner.sock").exists());
+    super::assert_endpoint_gone(path);
     assert!(before == std::fs::read(file).unwrap());
 }

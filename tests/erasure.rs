@@ -1,10 +1,12 @@
 //! Counterexamples for ADR 0017. These describe the pinned backend when
 //! bypassing the owner. Never require a future purge to behave this way.
+mod fixture;
+
+use fixture::{PrivateDir, private};
 use palimpsest::embedding::{DIM, Hashed};
 use palimpsest::{Assessment, Claim, Error, Observation, Record, Store, Write};
 use std::fs;
 use std::process::Command;
-use tempfile::TempDir;
 use yantrikdb::YantrikDB;
 
 fn claim(premise: &str, text: &str) -> Claim {
@@ -30,18 +32,8 @@ fn report() -> Write {
     }
 }
 
-fn private() -> TempDir {
-    let mut builder = tempfile::Builder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        builder.permissions(fs::Permissions::from_mode(0o700));
-    }
-    builder.tempdir().unwrap()
-}
-
-fn stopped_backend(dir: &TempDir) -> YantrikDB {
-    let path = dir.path().join("memory.db");
+fn stopped_backend(dir: &std::path::Path) -> YantrikDB {
+    let path = dir.join("memory.db");
     YantrikDB::new(path.to_str().unwrap(), DIM).unwrap()
 }
 
@@ -74,7 +66,7 @@ fn backend_forget_leaves_derived_text_visible_and_loses_the_observation_receipt(
     drop(store);
 
     {
-        let db = stopped_backend(&dir);
+        let db = stopped_backend(dir.path());
         forget(&db, &o);
         // A link op targets the claim, even when its payload names the report.
         let retained: bool = db
@@ -135,7 +127,7 @@ fn check_head(keep_text: bool) {
     assert_eq!(ns.explain(&d).unwrap().claim.premises, [c2.as_str()]);
     drop(store);
 
-    let db = stopped_backend(&dir);
+    let db = stopped_backend(dir.path());
     if keep_text {
         assert!(db.forget_keep_text(&c2, None).unwrap());
     } else {
@@ -180,7 +172,7 @@ fn backend_forget_blocks_new_exports_and_reindex_but_old_snapshots_restore() {
         .unwrap();
     drop(store);
     assert_eq!(Store::export_snapshot(dir.path(), &before).unwrap(), 1);
-    forget(&stopped_backend(&dir), &o);
+    forget(&stopped_backend(dir.path()), &o);
     assert!(matches!(
         Store::export_snapshot(dir.path(), &after),
         Err(Error::Invalid("invalid or unsupported snapshot"))
@@ -208,8 +200,10 @@ fn a_committed_forget_survives_a_crash_with_plaintext_still_on_disk() {
     const CHILD: &str = "PALIMPSEST_ERASURE_CHILD";
     if let Some(parent) = std::env::var_os(CHILD) {
         // Even a manually set environment variable can only select a parent.
-        let dir = tempfile::tempdir_in(parent).unwrap();
-        let mut store = Store::open(dir.path(), Hashed).unwrap();
+        let root = tempfile::tempdir_in(parent).unwrap();
+        let dir = root.path().join("store");
+        palimpsest::platform::private_dir(&dir).unwrap();
+        let mut store = Store::open(&dir, Hashed).unwrap();
         let mut ns = store.namespace("demo").unwrap();
         let id = ns.write_once("report", report()).unwrap();
         ns.observe(
@@ -231,7 +225,7 @@ fn a_committed_forget_survives_a_crash_with_plaintext_still_on_disk() {
         let conn = reader.conn();
         conn.execute(
             "ATTACH DATABASE ?1 AS fixture",
-            [dir.path().join("memory.db").to_str().unwrap()],
+            [dir.join("memory.db").to_str().unwrap()],
         )
         .unwrap();
         conn.execute_batch("BEGIN").unwrap();
@@ -265,7 +259,8 @@ fn a_committed_forget_survives_a_crash_with_plaintext_still_on_disk() {
         .next()
         .unwrap()
         .unwrap()
-        .path();
+        .path()
+        .join("store");
     assert!(dir.join("memory.db-wal").metadata().unwrap().len() > 0);
     let file = fs::read(dir.join("memory.db")).unwrap();
     let marker = b"Friday noon";
@@ -295,7 +290,7 @@ struct Counts {
     links: usize,
 }
 
-fn inspect(dir: &TempDir, target: &str) -> (Counts, Scope) {
+fn inspect(dir: &PrivateDir, target: &str) -> (Counts, Scope) {
     for suffix in ["-wal", "-journal", "-shm"] {
         assert!(
             !dir.path()

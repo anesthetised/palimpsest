@@ -8,6 +8,17 @@ All memory operations are tools. Write arguments match CLI JSON exactly.
 Keep the same request ID across transports when retrying. No host
 configuration is changed at build time.
 
+On Windows, run the host under the same account as the store owner.
+Use the absolute path to `palimpsest.exe` and pass each argument separately.
+For example, replace the paths in this JSON with your [installation](install.md#windows).
+
+```json
+{
+  "command": "C:\\Tools\\Palimpsest\\palimpsest.exe",
+  "args": ["--store", "C:\\Users\\Example\\AppData\\Local\\Palimpsest Demo", "mcp"]
+}
+```
+
 For example, call `discover` with `{}` or `{"prefix":"pl","limit":5}`.
 Use the optional `after` field to continue. Call `resolve` with
 `{"key":"plan"}`. Pass `{"id":"..."}` to `get`, `history`, `explain` or `impact`.
