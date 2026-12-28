@@ -88,6 +88,8 @@ Connect the host to `palimpsest --store /absolute/private/store mcp` and
 enable the skill. For hosts without skill support, use the Markdown
 body as project instructions. Use a disposable store to
 [try a three-session handoff](docs/skill-evaluation.md).
+To compare a plain change log with the tools and the optional skill,
+[run six synthetic decisions](docs/decision-evaluation.md).
 
 ## Try it locally
 

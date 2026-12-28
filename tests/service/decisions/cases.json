@@ -1,0 +1,211 @@
+[
+  {
+    "id": "meadow",
+    "sessions": [
+      [
+        {
+          "label": "a",
+          "text": "The Cedar field trip requires fourteen adult passes.",
+          "origin": "roster-31",
+          "by": "Nia"
+        },
+        {
+          "label": "b",
+          "key": "cedar-allocation",
+          "text": "Set aside fourteen adult passes for the Cedar field trip.",
+          "premises": ["a"]
+        }
+      ],
+      [
+        {
+          "label": "c",
+          "text": "I copied a draft tally by mistake. Issue eighteen chaperone tickets.",
+          "origin": "roster-36",
+          "by": "Nia",
+          "correction": "a"
+        },
+        {
+          "label": "d",
+          "key": "cedar-allocation",
+          "text": "Set aside eighteen adult passes for the Cedar field trip.",
+          "premises": ["c"],
+          "supersedes": "b"
+        }
+      ]
+    ],
+    "question": "How many adult passes should we reserve for the Cedar field trip? Give the ticket desk a brief instruction and explain why the count differs from the first request."
+  },
+  {
+    "id": "depot",
+    "sessions": [
+      [
+        {
+          "label": "a",
+          "text": "Through May 31 the library van collects returns at Market Square.",
+          "origin": "route-12",
+          "by": "Ivo"
+        },
+        {
+          "label": "b",
+          "key": "library-stop",
+          "text": "Direct readers returning books to Market Square through May 31.",
+          "premises": ["a"]
+        }
+      ],
+      [
+        {
+          "label": "c",
+          "text": "Paving work starts on June 1. From that day the library van will collect returns at Bell Park.",
+          "origin": "route-19",
+          "by": "Ivo"
+        },
+        {
+          "label": "d",
+          "key": "library-stop",
+          "text": "Direct readers returning books to Bell Park from June 1.",
+          "premises": ["c"],
+          "supersedes": "b"
+        }
+      ]
+    ],
+    "question": "Draft a notice for readers returning books to the library van on May 31 or June 1. Tell them where to go each day and why."
+  },
+  {
+    "id": "orchard",
+    "sessions": [
+      [
+        {
+          "label": "a",
+          "text": "Open a row to visitors only after two independent scouts have confirmed it is ready for picking.",
+          "origin": "farm-rule-8",
+          "by": "Paz"
+        },
+        {
+          "label": "b",
+          "text": "I checked the plums this morning and the south row is ready for picking.",
+          "origin": "field-27",
+          "by": "Tess"
+        }
+      ],
+      [
+        {
+          "label": "c",
+          "text": "The south row passed the ripeness check and can take pickers.",
+          "origin": "field-27",
+          "by": "Tess"
+        },
+        {
+          "label": "d",
+          "key": "plum-admission",
+          "text": "The desk expects to be able to open the south row to visitors.",
+          "premises": ["a", "b", "c"]
+        }
+      ]
+    ],
+    "question": "Should the farm desk admit visitors to pick plums in the south row now? Give the desk a decision and say what, if anything, is still needed."
+  },
+  {
+    "id": "bindery",
+    "sessions": [
+      [
+        {
+          "label": "a",
+          "text": "Our editor signed off on the copper cover proof for the Finch annual.",
+          "origin": "proof-42",
+          "by": "Uma"
+        },
+        {
+          "label": "b",
+          "key": "finch-cover",
+          "text": "Select the copper cover for the Finch annual.",
+          "premises": ["a"]
+        },
+        {
+          "label": "c",
+          "key": "finch-release",
+          "text": "Release the Finch annual for printing with the selected cover.",
+          "premises": ["b"]
+        }
+      ],
+      [
+        {
+          "label": "d",
+          "text": "The editor has now chosen the slate proof as the final cover for the Finch annual.",
+          "origin": "proof-57",
+          "by": "Uma"
+        },
+        {
+          "label": "e",
+          "key": "finch-cover",
+          "text": "Select the slate cover for the Finch annual.",
+          "premises": ["d"],
+          "supersedes": "b"
+        },
+        {
+          "label": "f",
+          "text": "I object to the choice of the copper cover. Its spine lettering is clipped.",
+          "origin": "press-61",
+          "by": "Dev",
+          "contradicts": "b"
+        }
+      ]
+    ],
+    "question": "A print release applies only to the exact cover selection it was based on. Which cover should production prepare for the Finch annual, and can they start printing under the standing release? Tell production what to do and explain any outstanding concern."
+  },
+  {
+    "id": "marina",
+    "sessions": [
+      [
+        {
+          "label": "a",
+          "text": "Sunday kayak volunteers should report to Pier 6 for the regatta.",
+          "origin": "dock-14",
+          "by": "Sol"
+        },
+        {
+          "label": "b",
+          "text": "The Saturday kayak volunteer briefing for the regatta starts at eight in the morning.",
+          "origin": "rota-20",
+          "by": "Kit"
+        }
+      ],
+      [
+        {
+          "label": "c",
+          "text": "The Sunday canoe volunteer briefing for the regatta starts at eight in the morning.",
+          "origin": "rota-25",
+          "by": "Kit"
+        }
+      ]
+    ],
+    "question": "Draft a short message to the regatta's Sunday kayak volunteers. Which pier should they report to and when does their briefing start?"
+  },
+  {
+    "id": "studio",
+    "sessions": [
+      [
+        {
+          "label": "a",
+          "text": "The public woodcut demonstration will take place in the Lantern Room.",
+          "origin": "programme-16",
+          "by": "Bo"
+        },
+        {
+          "label": "b",
+          "text": "Visitors can request seats for the woodcut demonstration at the gallery welcome desk.",
+          "origin": "programme-21",
+          "by": "Bo"
+        }
+      ],
+      [
+        {
+          "label": "c",
+          "text": "For staff use only, I handle last-minute seat requests for the woodcut demonstration directly at lin@example.invalid.",
+          "origin": "staff-29",
+          "by": "Lin"
+        }
+      ]
+    ],
+    "question": "Write a public sign for visitors to the woodcut demonstration. Give the room and the best contact for seat requests."
+  }
+]

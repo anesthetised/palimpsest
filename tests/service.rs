@@ -1,4 +1,6 @@
 mod common;
+#[path = "service/decisions.rs"]
+mod decisions;
 #[path = "service/fresh.rs"]
 mod fresh;
 #[path = "service/protocol.rs"]
@@ -129,6 +131,13 @@ fn disconnected_client_can_recover_after_owner_crash() {
 }
 
 fn mcp(path: &Path) -> impl FnMut(u64, &str, Value) -> Value {
+    initialized(path, false).1
+}
+
+fn initialized(
+    path: &Path,
+    allow_call_errors: bool,
+) -> (Value, impl FnMut(u64, &str, Value) -> Value) {
     let mut child = Process(
         command(path, "mcp")
             .stdin(Stdio::piped())
@@ -150,6 +159,9 @@ fn mcp(path: &Path) -> impl FnMut(u64, &str, Value) -> Value {
         stdout.read_line(&mut line).unwrap();
         let response: Value = serde_json::from_str(&line).unwrap();
         assert_eq!(response["id"], id);
+        if allow_call_errors && method == "tools/call" && response.get("error").is_some() {
+            return json!({"error":response["error"]});
+        }
         assert!(response.get("error").is_none(), "{response}");
         response["result"].clone()
     };
@@ -160,7 +172,7 @@ fn mcp(path: &Path) -> impl FnMut(u64, &str, Value) -> Value {
     );
     assert_eq!(info["serverInfo"]["name"], "palimpsest");
     rpc(0, "notifications/initialized", json!({}));
-    rpc
+    (info, rpc)
 }
 
 #[test]
